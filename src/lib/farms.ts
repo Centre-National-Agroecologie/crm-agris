@@ -24,6 +24,7 @@ import { diff, listEvents, recordEvent } from "./history";
 import { departmentFromPostalCode, emptyToNull, normalizeEmail, normalizePhone } from "./normalize";
 import { isSamePerson } from "./person-rules";
 import { findOrCreateProject } from "./projects";
+import { findOrCreateStructure, structureRef } from "./structures";
 
 // ---------------------------------------------------------------------------
 // Recherche
@@ -377,6 +378,11 @@ export const farmUpdateSchema = farmCreateSchema
   .pick({ name: true, description: true, address: true, postalCode: true, city: true, inseeCode: true, department: true, lat: true, lng: true, sizeHa: true, uth: true, particularities: true, email: true, phone: true })
   .partial()
   .extend({
+    // null efface la valeur
+    sizeHa: z.number().nullable().optional(),
+    uth: z.number().nullable().optional(),
+    lat: z.number().nullable().optional(),
+    lng: z.number().nullable().optional(),
     status: z.enum(["active", "do_not_contact"]).optional(),
     statusReason: z.string().optional(),
     /** Motif de vérification ; chaîne vide pour indiquer que la fiche est vérifiée */
@@ -384,12 +390,17 @@ export const farmUpdateSchema = farmCreateSchema
     addTags: farmCreateSchema.shape.tags.optional(),
     removeTagIds: z.array(z.number().int()).optional(),
     addLinks: farmCreateSchema.shape.links.optional(),
+    removeLinkIds: z.array(z.number().int()).optional(),
     addProjects: farmCreateSchema.shape.projects.optional(),
+    removeProjectIds: z.array(z.number().int()).optional(),
+    /** Structures existantes (ids) ou à créer (nom + type) */
+    addStructures: z.array(structureRef).optional(),
+    removeStructureIds: z.array(z.number().int()).optional(),
   });
 export type FarmUpdate = z.input<typeof farmUpdateSchema>;
 
 export async function updateFarm(id: number, input: FarmUpdate, ctx: { authorId: number | null; origin?: string; note?: string }) {
-  const { addTags, removeTagIds, addLinks, addProjects, ...fields } = farmUpdateSchema.parse(input);
+  const { addTags, removeTagIds, addLinks, removeLinkIds, addProjects, removeProjectIds, addStructures, removeStructureIds, ...fields } = farmUpdateSchema.parse(input);
   return db.transaction(async (tx) => {
     const [before] = await tx.select().from(farms).where(eq(farms.id, id));
     if (!before) throw new Error(`Ferme #${id} introuvable`);
@@ -413,13 +424,37 @@ export async function updateFarm(id: number, input: FarmUpdate, ctx: { authorId:
       await tx.insert(projectFarms).values({ farmId: id, projectId: await findOrCreateProject(p, tx) }).onDuplicateKeyUpdate({ set: { farmId: id } });
     }
     if (removeTagIds?.length) await tx.delete(farmTags).where(and(eq(farmTags.farmId, id), inArray(farmTags.tagId, removeTagIds)));
-    if (Object.keys(changes).length || addedTagIds.length || removeTagIds?.length || addLinks?.length || addProjects?.length) {
+    // Liens supprimés : on garde leur URL dans l'historique
+    const removedLinks = removeLinkIds?.length
+      ? await tx.select({ url: farmLinks.url, label: farmLinks.label }).from(farmLinks).where(and(eq(farmLinks.farmId, id), inArray(farmLinks.id, removeLinkIds)))
+      : [];
+    if (removedLinks.length) await tx.delete(farmLinks).where(and(eq(farmLinks.farmId, id), inArray(farmLinks.id, removeLinkIds!)));
+    if (removeProjectIds?.length) await tx.delete(projectFarms).where(and(eq(projectFarms.farmId, id), inArray(projectFarms.projectId, removeProjectIds)));
+    const addedStructureIds: number[] = [];
+    for (const st of addStructures ?? []) {
+      const structureId = await findOrCreateStructure(st, tx);
+      addedStructureIds.push(structureId);
+      await tx.insert(farmStructures).values({ farmId: id, structureId }).onDuplicateKeyUpdate({ set: { farmId: id } });
+    }
+    if (removeStructureIds?.length) await tx.delete(farmStructures).where(and(eq(farmStructures.farmId, id), inArray(farmStructures.structureId, removeStructureIds)));
+    const relationsChanged = [addedTagIds, removeTagIds, addLinks, removedLinks, addProjects, removeProjectIds, addedStructureIds, removeStructureIds].some((l) => l?.length);
+    if (Object.keys(changes).length || relationsChanged) {
       await recordEvent(
         {
           subjects: [{ type: "farm", id }],
           kind: changes.status ? "status_changed" : "updated",
           text: ctx.note ?? null,
-          data: { changes, addedTagIds, removedTagIds: removeTagIds ?? [], addedLinks: addLinks ?? [], addedProjects: addProjects ?? [] },
+          data: {
+            changes,
+            addedTagIds,
+            removedTagIds: removeTagIds ?? [],
+            addedLinks: addLinks ?? [],
+            removedLinks,
+            addedProjects: addProjects ?? [],
+            removedProjectIds: removeProjectIds ?? [],
+            addedStructureIds,
+            removedStructureIds: removeStructureIds ?? [],
+          },
           authorId: ctx.authorId,
           origin: ctx.origin,
         },

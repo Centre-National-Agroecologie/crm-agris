@@ -36,3 +36,26 @@ th, td { text-align: left; padding: 0.5rem; border-bottom: 1px solid var(--borde
 .error { color: var(--danger); }
 .review { background: #fff4d6; border: 1px solid #f0d58a; border-radius: 6px; padding: 0.5rem 0.75rem; }
 .badge-review { color: #9a6b00; font-size: 0.85rem; }
+/* --- Édition sur place --- */
+.editable { cursor: text; border-bottom: 1px dashed transparent; padding: 0 2px; border-radius: 3px; }
+.editable:hover, .editable:focus { border-bottom-color: var(--green); background: var(--green-light); outline: none; }
+.editing { display: inline-flex; flex-direction: column; gap: 0.2rem; min-width: 12rem; vertical-align: top; }
+.editing textarea, .description .editing { width: 100%; }
+.description .editing, .description textarea { display: flex; width: 100%; }
+.autocomplete { position: relative; display: inline-block; min-width: 16rem; margin: 0.25rem 0; }
+.autocomplete-list { position: absolute; z-index: 1000; left: 0; right: 0; margin: 2px 0 0; padding: 0; list-style: none; background: white; border: 1px solid var(--border); border-radius: 6px; box-shadow: 0 4px 12px rgb(0 0 0 / 0.1); max-height: 260px; overflow: auto; }
+.autocomplete-list li { padding: 0.4rem 0.6rem; cursor: pointer; }
+.autocomplete-list li.active, .autocomplete-list li:hover { background: var(--green-light); }
+button.chip-remove { background: none; border: none; color: inherit; padding: 0 0.2rem; cursor: pointer; opacity: 0.6; }
+button.chip-remove:hover { opacity: 1; color: var(--danger); }
+.inline-form { display: flex; flex-wrap: wrap; gap: 0.4rem; align-items: center; margin: 0.4rem 0; }
+.inline-form input, .inline-form select { width: auto; flex: 1 1 8rem; }
+.sheet-grid { display: grid; grid-template-columns: 2fr 1fr; gap: 1.5rem; align-items: start; }
+.sheet-main { display: grid; gap: 1rem; }
+.sheet-side { display: grid; gap: 1rem; position: sticky; top: 1rem; }
+.tag-row { margin: 0.5rem 0; }
+table.compact td { padding: 0.3rem 0.4rem; }
+td.actions { text-align: right; width: 2rem; }
+ul.history { padding-left: 1rem; }
+ul.history li { margin-bottom: 0.5rem; }
+@media (max-width: 900px) { .sheet-grid { grid-template-columns: 1fr; } }

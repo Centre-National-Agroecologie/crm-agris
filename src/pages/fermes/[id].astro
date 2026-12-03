@@ -1,98 +1,13 @@
 ---
 import Layout from "@/layouts/Layout.astro";
-import FarmMap from "@/components/FarmMap";
-import { tagCategories } from "@/db/schema";
+import FarmSheet from "@/components/FarmSheet";
 import { getFarm } from "@/lib/farms";
-import { formatPhone } from "@/lib/normalize";
 
 const id = Number(Astro.params.id);
 const farm = Number.isInteger(id) ? await getFarm(id) : null;
 if (!farm) return new Response("Ferme introuvable", { status: 404 });
 if (farm.mergedIntoId) return Astro.redirect(`/fermes/${farm.mergedIntoId}`);
-
-const LABELS: Record<string, string> = { atelier: "Ateliers", culture: "Cultures", levier: "Caractéristiques et leviers", materiel: "Parc matériel", elevage: "Élevages", sol: "Sol" };
-const KIND_LABELS: Record<string, string> = { note: "Note", call: "Appel", email: "Email", meeting: "Rencontre", visit: "Visite", created: "Création", updated: "Modification", status_changed: "Statut", merged: "Fusion", imported: "Import" };
-const tagsBy = (cat: string) => farm.tags.filter((t) => t.tag.category === cat).map((t) => t.tag);
-const fmtDate = (d: Date) => d.toLocaleDateString("fr-FR", { day: "numeric", month: "short", year: "numeric" });
 ---
 <Layout title={farm.name}>
-  <h1>
-    {farm.name}
-    {farm.status !== "active" && <span class="badge-danger"> · ne plus solliciter{farm.statusReason && ` (${farm.statusReason})`}</span>}
-  </h1>
-  {farm.reviewNote && <p class="review">À vérifier : {farm.reviewNote}</p>}
-  <p>{farm.description ?? <span class="muted">Pas de description</span>}</p>
-
-  <div style="display: grid; grid-template-columns: 2fr 1fr; gap: 1.5rem;">
-    <div style="display: grid; gap: 1rem; align-content: start;">
-      <section class="card">
-        <h3>Contacts</h3>
-        {(farm.phone || farm.email) && (
-          <p>
-            Ferme :
-            {farm.phone && <> <a href={`tel:${farm.phone}`}>{formatPhone(farm.phone)}</a></>}
-            {farm.email && <> · <a href={`mailto:${farm.email}`}>{farm.email}</a></>}
-          </p>
-        )}
-        {farm.contacts.length === 0 && <p class="muted">Aucun contact direct{farm.sourcePerson && ` — passer par ${farm.sourcePerson.firstName ?? ""} ${farm.sourcePerson.lastName}`}</p>}
-        <ul>
-          {farm.contacts.map(({ person: p }) => (
-            <li>
-              <strong>{p.firstName} {p.lastName}</strong>
-              {p.phone && <> · <a href={`tel:${p.phone}`}>{formatPhone(p.phone)}</a></>}
-              {p.email && <> · <a href={`mailto:${p.email}`}>{p.email}</a></>}
-            </li>
-          ))}
-        </ul>
-        {farm.advisors.length > 0 && (
-          <>
-            <h4>Conseillers en lien</h4>
-            <ul>{farm.advisors.map(({ advisor: a }) => <li>{a.firstName} {a.lastName}</li>)}</ul>
-          </>
-        )}
-        {farm.structures.length > 0 && <p>Structures : {farm.structures.map(({ structure: s }) => <span class="tag">{s.name}</span>)}</p>}
-      </section>
-
-      <section class="card">
-        <h3>Exploitation</h3>
-        <p>
-          {farm.address} {farm.postalCode} {farm.city}
-          {farm.sizeHa != null && <> · {farm.sizeHa} ha</>}
-          {farm.uth != null && <> · {farm.uth} UTH</>}
-        </p>
-        {tagCategories.map((cat) => tagsBy(cat).length > 0 && (
-          <p><span class="muted">{LABELS[cat]} :</span> {tagsBy(cat).map((t) => <span class="tag">{t.name}</span>)}</p>
-        ))}
-        {farm.particularities && <p><span class="muted">Particularités :</span> {farm.particularities}</p>}
-        {farm.links.length > 0 && <ul>{farm.links.map((l) => <li><a href={l.url} target="_blank" rel="noopener">{l.label ?? l.url}</a></li>)}</ul>}
-        {farm.projects.length > 0 && <p><span class="muted">Projets :</span> {farm.projects.map(({ project }) => <span class="tag">{project.name}</span>)}</p>}
-      </section>
-
-      <section class="card">
-        <h3>Historique</h3>
-        <form method="post" action="/api/history" style="display: grid; grid-template-columns: 140px 1fr auto; gap: 0.5rem; margin-bottom: 1rem;">
-          <input type="hidden" name="subjectType" value="farm" />
-          <input type="hidden" name="subjectId" value={farm.id} />
-          <input type="hidden" name="redirect" value={`/fermes/${farm.id}`} />
-          <select name="kind">
-            <option value="note">Note</option><option value="call">Appel</option><option value="email">Email</option>
-            <option value="meeting">Rencontre</option><option value="visit">Visite</option>
-          </select>
-          <input name="text" required placeholder="Ajouter une interaction…" />
-          <button type="submit">Ajouter</button>
-        </form>
-        <ul>
-          {farm.history.map((e) => (
-            <li>
-              <span class="muted">{fmtDate(e.occurredAt)} · {KIND_LABELS[e.kind] ?? e.kind} · {e.authorName ?? e.origin}</span>
-              {e.text && <div>{e.text}</div>}
-            </li>
-          ))}
-        </ul>
-      </section>
-    </div>
-    <aside>
-      {farm.lat != null && <FarmMap client:only="react" farms={[farm]} height={300} />}
-    </aside>
-  </div>
+  <FarmSheet client:load initial={farm} />
 </Layout>

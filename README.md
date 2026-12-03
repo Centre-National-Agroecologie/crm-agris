@@ -66,8 +66,8 @@ Sous WSL avec le certificat mkcert, Claude Code doit faire confiance à l'autori
 Outils exposés :
 
 - Fermes : `search_farms`, `get_farm`, `create_farm`, `update_farm`, `import_farms` (import groupé avec simulation et détection de doublons)
-- Personnes (agriculteurs, conseillers) : `search_persons`, `get_person`, `create_person`, `update_person`, `link_person_to_farm`
-- Projets : `list_projects`, `add_to_project`
+- Personnes (agriculteurs, conseillers) : `search_persons`, `get_person`, `create_person`, `update_person`, `link_person_to_farm`, `unlink_person_from_farm`
+- Projets et structures : `list_projects`, `add_to_project`, `list_structures`
 - Divers : `list_tags`, `geocode_address`, `add_history_event`
 
 Le serveur envoie des consignes à Claude à la connexion (`INSTRUCTIONS` dans `src/lib/mcp.ts`) : chercher avant de créer,
@@ -113,14 +113,13 @@ Fait dans l'initialisation :
 - [x] Connexion Google Workspace, sessions
 - [x] Recherche fermes : facettes avec compteurs, scroll infini, carte, export Excel
 - [x] Création rapide de ferme (contacts multiples, adresse géocodée, contact source créé à la volée, tags autocomplétés)
-- [x] Fiche ferme en lecture + ajout d'interactions à l'historique
+- [x] Fiche ferme modifiable sur place (champs, contacts, conseillers, structures, tags, liens, projets, statut, « à vérifier »), historique
 - [x] Serveur MCP + jetons d'API (fermes, personnes, projets, historique)
 - [x] Services de dédoublonnage (détection, refus, fusion) — sans interface
 - [x] Docker dev/prod, CI, script de déploiement, tests unitaires
 
 À faire :
 
-- [ ] Édition en ligne de la fiche ferme (description « très rapidement éditable », tags, liens, statut)
 - [ ] Conseillers : recherche multicritère + carto, fiche (structures, agris connus, ajout d'agri depuis la fiche)
 - [ ] Structures : liste, fiche, liens n-n éditables depuis chaque fiche
 - [ ] Interface de dédoublonnage (choix champ par champ, refus de fusion)

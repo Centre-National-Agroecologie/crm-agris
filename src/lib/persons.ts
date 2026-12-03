@@ -4,11 +4,12 @@
 import { and, asc, eq, inArray, like, or, sql } from "drizzle-orm";
 import { z } from "zod";
 import { db } from "@/db";
-import { advisorFarms, farmContacts, farms, persons, personStructures, personTags, projectPersons, structures, structureTypes, tags } from "@/db/schema";
+import { advisorFarms, farmContacts, farms, persons, personStructures, personTags, projectPersons, tags } from "@/db/schema";
 import { farmCreateSchema, findSamePerson, isoDate, personInput, upsertPerson, upsertTag } from "./farms";
 import { diff, listEvents, recordEvent } from "./history";
 import { departmentFromPostalCode, emptyToNull, normalizeEmail, normalizePhone } from "./normalize";
 import { findOrCreateProject } from "./projects";
+import { findOrCreateStructure, structureRef } from "./structures";
 
 type Ctx = { authorId: number | null; origin?: string };
 
@@ -89,18 +90,12 @@ export const personCreateSchema = personInput.omit({ id: true }).extend({
   /** Thématiques : tags existants (ids) ou nouveaux (catégorie + nom), même vocabulaire que les fermes */
   tags: farmCreateSchema.shape.tags,
   /** Structures existantes (ids) ou à créer (nom + type) */
-  structures: z.array(z.union([z.number().int(), z.object({ name: z.string().trim().min(1), type: z.enum(structureTypes).default("autre") })])).default([]),
+  structures: z.array(structureRef).default([]),
   projects: z.array(z.union([z.number().int(), z.string().trim().min(1)])).default([]),
   sourceNote: z.string().optional(),
   occurredAt: isoDate.optional(),
 });
 
-async function findOrCreateStructure(s: number | { name: string; type: (typeof structureTypes)[number] }) {
-  if (typeof s === "number") return s;
-  await db.insert(structures).values(s).onDuplicateKeyUpdate({ set: { name: s.name } });
-  const [row] = await db.select({ id: structures.id }).from(structures).where(eq(structures.name, s.name));
-  return row!.id;
-}
 
 /** Crée une personne, ou complète celle qui existe déjà (même email/téléphone et même nom). */
 export async function createPerson(input: z.input<typeof personCreateSchema>, ctx: Ctx) {
@@ -195,9 +190,16 @@ export async function updatePerson(id: number, input: z.input<typeof personUpdat
 /** Lie une personne à une ferme, comme contact (agriculteur) ou comme conseiller en lien. */
 export async function linkPersonToFarm(opts: { personId: number; farmId: number; as: "contact" | "advisor"; role?: string; note?: string }, ctx: Ctx) {
   if (opts.as === "contact") {
-    await db.insert(farmContacts).values({ farmId: opts.farmId, personId: opts.personId, role: opts.role }).onDuplicateKeyUpdate({ set: { role: opts.role } });
+    // Lien déjà existant : on ne met à jour le rôle que s'il est fourni (sinon mise à jour neutre)
+    await db
+      .insert(farmContacts)
+      .values({ farmId: opts.farmId, personId: opts.personId, role: opts.role })
+      .onDuplicateKeyUpdate({ set: opts.role !== undefined ? { role: opts.role } : { farmId: opts.farmId } });
   } else {
-    await db.insert(advisorFarms).values({ advisorId: opts.personId, farmId: opts.farmId, note: opts.note }).onDuplicateKeyUpdate({ set: { note: opts.note } });
+    await db
+      .insert(advisorFarms)
+      .values({ advisorId: opts.personId, farmId: opts.farmId, note: opts.note })
+      .onDuplicateKeyUpdate({ set: opts.note !== undefined ? { note: opts.note } : { farmId: opts.farmId } });
     await db.update(persons).set({ isAdvisor: true }).where(eq(persons.id, opts.personId));
   }
   await recordEvent({
@@ -205,6 +207,22 @@ export async function linkPersonToFarm(opts: { personId: number; farmId: number;
     kind: "updated",
     text: opts.note ?? null,
     data: { link: opts.as, role: opts.role },
+    ...ctx,
+  });
+}
+
+/** Retire le lien entre une personne et une ferme (la personne n'est pas supprimée). */
+export async function unlinkPersonFromFarm(opts: { personId: number; farmId: number; as: "contact" | "advisor"; note?: string }, ctx: Ctx) {
+  if (opts.as === "contact") {
+    await db.delete(farmContacts).where(and(eq(farmContacts.farmId, opts.farmId), eq(farmContacts.personId, opts.personId)));
+  } else {
+    await db.delete(advisorFarms).where(and(eq(advisorFarms.farmId, opts.farmId), eq(advisorFarms.advisorId, opts.personId)));
+  }
+  await recordEvent({
+    subjects: [{ type: "farm", id: opts.farmId }, { type: "person", id: opts.personId }],
+    kind: "updated",
+    text: opts.note ?? null,
+    data: { unlink: opts.as },
     ...ctx,
   });
 }

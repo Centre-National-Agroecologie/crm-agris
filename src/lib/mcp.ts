@@ -15,7 +15,8 @@ import { createFarm, farmCreateSchema, farmUpdateSchema, getFarm, searchFarms, s
 import { geocode } from "./geocode";
 import { recordEvent } from "./history";
 import { historyKinds, historySubjectTypes } from "@/db/schema";
-import { createPerson, getPerson, linkPersonToFarm, personCreateSchema, personUpdateSchema, searchPersons, updatePerson } from "./persons";
+import { createPerson, getPerson, linkPersonToFarm, personCreateSchema, personUpdateSchema, searchPersons, unlinkPersonFromFarm, updatePerson } from "./persons";
+import { searchStructures } from "./structures";
 import { findOrCreateProject, searchProjects } from "./projects";
 import { importFarms, importSchema } from "./import";
 import { projectFarms, projectPersons } from "@/db/schema";
@@ -129,7 +130,8 @@ export function buildMcpServer(user: User) {
   server.registerTool(
     "update_farm",
     {
-      description: "Met à jour les champs d'une ferme, ajoute/retire des tags. La modification est tracée dans l'historique (note facultative).",
+      description:
+        "Met à jour les champs d'une ferme ; ajoute ou retire des tags, liens, projets et structures. Une chaîne vide efface un champ (reviewNote vide = fiche vérifiée). La modification est tracée dans l'historique (note facultative).",
       inputSchema: { id: z.number().int(), note: z.string().optional(), ...farmUpdateSchema.shape },
     },
     async ({ id, note, ...fields }) => json(await updateFarm(id, fields, { ...ctx, note })),
@@ -206,6 +208,24 @@ export function buildMcpServer(user: User) {
       await linkPersonToFarm(args, ctx);
       return json({ ok: true });
     },
+  );
+
+  server.registerTool(
+    "unlink_person_from_farm",
+    {
+      description: "Retire le lien entre une personne et une ferme (contact ou conseiller). La personne n'est pas supprimée.",
+      inputSchema: { personId: z.number().int(), farmId: z.number().int(), as: z.enum(["contact", "advisor"]), note: z.string().optional() },
+    },
+    async (args) => {
+      await unlinkPersonFromFarm(args, ctx);
+      return json({ ok: true });
+    },
+  );
+
+  server.registerTool(
+    "list_structures",
+    { description: "Cherche des structures (lycées agricoles, chambres, instituts, CFPPA, réseaux…) par nom.", inputSchema: { q: z.string().optional() }, annotations: { readOnlyHint: true } },
+    async ({ q }) => json(await searchStructures(q, 50)),
   );
 
   server.registerTool(
