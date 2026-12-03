@@ -1,7 +1,9 @@
 ---
 import Layout from "@/layouts/Layout.astro";
+import CompleteFarms from "@/components/CompleteFarms";
 ---
 <Layout title="Fermes à compléter">
   <h1>Fermes à compléter</h1>
-  <p class="muted">À venir — voir la feuille de route dans le README.</p>
+  <p class="muted">Saisir directement dans le tableau, puis « Enregistrer » (ou Ctrl+S). Les fiches complétées disparaissent de la liste.</p>
+  <CompleteFarms client:load />
 </Layout>

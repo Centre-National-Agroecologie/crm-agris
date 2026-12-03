@@ -17,6 +17,23 @@ export function normalizePhone(input: string | null | undefined): string | null 
   return null;
 }
 
+/**
+ * Variantes strictes pour les modifications de fiche : vide → null (on efface), valeur invalide → erreur
+ * (plutôt que de perdre silencieusement une saisie mal tapée).
+ */
+export function strictPhone(input: string | null | undefined): string | null {
+  if (!input?.trim()) return null;
+  const phone = normalizePhone(input);
+  if (!phone) throw new Error(`Téléphone invalide : « ${input} »`);
+  return phone;
+}
+export function strictEmail(input: string | null | undefined): string | null {
+  if (!input?.trim()) return null;
+  const email = normalizeEmail(input);
+  if (!email) throw new Error(`Email invalide : « ${input} »`);
+  return email;
+}
+
 /** Affichage lisible d'un numéro E.164 français : 06 12 34 56 78 */
 export function formatPhone(e164: string | null | undefined): string {
   if (!e164) return "";

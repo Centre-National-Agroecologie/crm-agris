@@ -1,0 +1,13 @@
+---
+import Layout from "@/layouts/Layout.astro";
+import PersonSheet from "@/components/PersonSheet";
+import { getPerson } from "@/lib/persons";
+
+const id = Number(Astro.params.id);
+const person = Number.isInteger(id) ? await getPerson(id) : null;
+if (!person) return new Response("Personne introuvable", { status: 404 });
+const name = [person.firstName, person.lastName].filter(Boolean).join(" ");
+---
+<Layout title={name}>
+  <PersonSheet client:load initial={person} />
+</Layout>

@@ -7,7 +7,7 @@ import { db } from "@/db";
 import { advisorFarms, farmContacts, farms, persons, personStructures, personTags, projectPersons, tags } from "@/db/schema";
 import { farmCreateSchema, findSamePerson, isoDate, personInput, upsertPerson, upsertTag } from "./farms";
 import { diff, listEvents, recordEvent } from "./history";
-import { departmentFromPostalCode, emptyToNull, normalizeEmail, normalizePhone } from "./normalize";
+import { departmentFromPostalCode, emptyToNull, normalizePhone, strictEmail, strictPhone } from "./normalize";
 import { findOrCreateProject } from "./projects";
 import { findOrCreateStructure, structureRef } from "./structures";
 
@@ -73,7 +73,13 @@ export async function getPerson(id: number) {
     },
   });
   if (!person) return null;
-  return { ...person, history: await listEvents({ type: "person", id }) };
+  return {
+    ...person,
+    // Les fermes fusionnées ne sont plus affichées (leurs liens ont été reportés sur la ferme cible)
+    farms: person.farms.filter((f) => !f.farm.mergedIntoId),
+    advisedFarms: person.advisedFarms.filter((f) => !f.farm.mergedIntoId),
+    history: await listEvents({ type: "person", id }),
+  };
 }
 
 export const personCreateSchema = personInput.omit({ id: true }).extend({
@@ -135,7 +141,7 @@ export async function createPerson(input: z.input<typeof personCreateSchema>, ct
 
 export const personUpdateSchema = z.object({
   firstName: z.string().optional(),
-  lastName: z.string().optional(),
+  lastName: z.string().min(1, "Le nom est obligatoire").optional(),
   phone: z.string().optional(),
   email: z.string().optional(),
   jobTitle: z.string().optional(),
@@ -147,44 +153,87 @@ export const personUpdateSchema = z.object({
   city: z.string().optional(),
   postalCode: z.string().optional(),
   department: farmCreateSchema.shape.department,
-  lat: z.number().optional(),
-  lng: z.number().optional(),
+  // null efface la valeur
+  lat: z.number().nullable().optional(),
+  lng: z.number().nullable().optional(),
   /** Motif de vérification ; chaîne vide pour indiquer que la fiche est vérifiée */
   reviewNote: z.string().optional(),
   addTags: farmCreateSchema.shape.tags.optional(),
   removeTagIds: z.array(z.number().int()).optional(),
+  /** Structures existantes (ids) ou à créer (nom + type) */
+  addStructures: z.array(structureRef).optional(),
+  removeStructureIds: z.array(z.number().int()).optional(),
+  addProjects: z.array(z.union([z.number().int(), z.string().trim().min(1)])).optional(),
+  removeProjectIds: z.array(z.number().int()).optional(),
 });
 
 export async function updatePerson(id: number, input: z.input<typeof personUpdateSchema>, ctx: Ctx & { note?: string }) {
-  const { addTags, removeTagIds, ...data } = personUpdateSchema.parse(input);
+  const { addTags, removeTagIds, addStructures, removeStructureIds, addProjects, removeProjectIds, ...data } = personUpdateSchema.parse(input);
   const values = {
     ...emptyToNull(data),
     ...(data.postalCode !== undefined ? { department: departmentFromPostalCode(data.postalCode) ?? data.department } : {}),
     ...(data.reviewNote !== undefined ? { reviewNote: data.reviewNote || null } : {}),
-    ...(data.phone !== undefined ? { phone: normalizePhone(data.phone) } : {}),
-    ...(data.email !== undefined ? { email: normalizeEmail(data.email) } : {}),
+    ...(data.phone !== undefined ? { phone: strictPhone(data.phone) } : {}),
+    ...(data.email !== undefined ? { email: strictEmail(data.email) } : {}),
   };
-  const [before] = await db.select().from(persons).where(eq(persons.id, id));
-  if (!before) throw new Error(`Personne #${id} introuvable`);
-  const changes = diff(before, values);
-  if (Object.keys(changes).length) await db.update(persons).set(values).where(eq(persons.id, id));
-  const addedTagIds: number[] = [];
-  for (const t of addTags ?? []) {
-    const tagId = await upsertTag(t);
-    addedTagIds.push(tagId);
-    await db.insert(personTags).values({ personId: id, tagId }).onDuplicateKeyUpdate({ set: { personId: id } });
-  }
-  if (removeTagIds?.length) await db.delete(personTags).where(and(eq(personTags.personId, id), inArray(personTags.tagId, removeTagIds)));
-  if (Object.keys(changes).length || addedTagIds.length || removeTagIds?.length) {
-    await recordEvent({
-      subjects: [{ type: "person", id }],
-      kind: changes.status ? "status_changed" : "updated",
-      text: ctx.note ?? null,
-      data: { changes, addedTagIds, removedTagIds: removeTagIds ?? [] },
-      ...ctx,
-    });
-  }
-  return { changes, addedTagIds, removedTagIds: removeTagIds ?? [] };
+  return db.transaction(async (tx) => {
+    const [before] = await tx.select().from(persons).where(eq(persons.id, id));
+    if (!before) throw new Error(`Personne #${id} introuvable`);
+    const changes = diff(before, values);
+    if (Object.keys(changes).length) await tx.update(persons).set(values).where(eq(persons.id, id));
+
+    const addedTagIds: number[] = [];
+    for (const t of addTags ?? []) {
+      const tagId = await upsertTag(t, tx);
+      addedTagIds.push(tagId);
+      await tx.insert(personTags).values({ personId: id, tagId }).onDuplicateKeyUpdate({ set: { personId: id } });
+    }
+    if (removeTagIds?.length) await tx.delete(personTags).where(and(eq(personTags.personId, id), inArray(personTags.tagId, removeTagIds)));
+
+    const addedStructureIds: number[] = [];
+    for (const st of addStructures ?? []) {
+      const structureId = await findOrCreateStructure(st, tx);
+      addedStructureIds.push(structureId);
+      await tx.insert(personStructures).values({ personId: id, structureId }).onDuplicateKeyUpdate({ set: { personId: id } });
+    }
+    if (removeStructureIds?.length) {
+      await tx.delete(personStructures).where(and(eq(personStructures.personId, id), inArray(personStructures.structureId, removeStructureIds)));
+    }
+    const addedProjectIds: number[] = [];
+    for (const p of addProjects ?? []) {
+      const projectId = await findOrCreateProject(p, tx);
+      addedProjectIds.push(projectId);
+      await tx.insert(projectPersons).values({ personId: id, projectId }).onDuplicateKeyUpdate({ set: { personId: id } });
+    }
+    if (removeProjectIds?.length) await tx.delete(projectPersons).where(and(eq(projectPersons.personId, id), inArray(projectPersons.projectId, removeProjectIds)));
+
+    const relationsChanged = [addedTagIds, removeTagIds, addedStructureIds, removeStructureIds, addedProjectIds, removeProjectIds].some((l) => l?.length);
+    if (Object.keys(changes).length || relationsChanged) {
+      await recordEvent(
+        {
+          // L'événement apparaît aussi dans l'historique des structures concernées
+          subjects: [
+            { type: "person", id },
+            ...[...addedStructureIds, ...(removeStructureIds ?? [])].map((sid) => ({ type: "structure" as const, id: sid })),
+          ],
+          kind: changes.status ? "status_changed" : "updated",
+          text: ctx.note ?? null,
+          data: {
+            changes,
+            addedTagIds,
+            removedTagIds: removeTagIds ?? [],
+            addedStructureIds,
+            removedStructureIds: removeStructureIds ?? [],
+            addedProjectIds,
+            removedProjectIds: removeProjectIds ?? [],
+          },
+          ...ctx,
+        },
+        tx,
+      );
+    }
+    return { changes, addedTagIds, removedTagIds: removeTagIds ?? [], addedStructureIds, removedStructureIds: removeStructureIds ?? [], addedProjectIds, removedProjectIds: removeProjectIds ?? [] };
+  });
 }
 
 /** Lie une personne à une ferme, comme contact (agriculteur) ou comme conseiller en lien. */

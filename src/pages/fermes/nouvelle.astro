@@ -1,8 +1,14 @@
 ---
 import Layout from "@/layouts/Layout.astro";
 import QuickFarmForm from "@/components/QuickFarmForm";
+import { getPerson } from "@/lib/persons";
+
+// ?source=<id> : la fiche est saisie depuis celle d'un conseiller, qui est pré-rempli comme source
+const sourceId = Number(Astro.url.searchParams.get("source"));
+const p = sourceId ? await getPerson(sourceId) : null;
+const initialSource = p ? { id: p.id, firstName: p.firstName, lastName: p.lastName, email: p.email, phone: p.phone } : null;
 ---
 <Layout title="Nouvelle ferme">
   <h1>Nouvelle ferme</h1>
-  <QuickFarmForm client:load />
+  <QuickFarmForm client:load initialSource={initialSource} />
 </Layout>

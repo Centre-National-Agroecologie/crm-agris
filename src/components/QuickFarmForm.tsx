@@ -71,14 +71,15 @@ function TagInput({ category, label, value, onChange }: { category: string; labe
 
 const emptyContact = (): Contact => ({ firstName: "", lastName: "", phone: "", email: "" });
 
-export default function QuickFarmForm() {
+/** `initialSource` : personne pré-remplie comme source (ex. depuis la fiche d'un conseiller) */
+export default function QuickFarmForm({ initialSource = null }: { initialSource?: PersonOption | null }) {
   const [name, setName] = useState("");
   const [contacts, setContacts] = useState<Contact[]>([emptyContact()]);
   const [addressQ, setAddressQ] = useState("");
   const [geo, setGeo] = useState<Geo | null>(null);
   const geoOptions = useSuggest<Geo>((s) => (s.length >= 5 && s !== geo?.label ? `/api/geocode?q=${encodeURIComponent(s)}` : null), addressQ);
   const [sourceQ, setSourceQ] = useState("");
-  const [source, setSource] = useState<PersonOption | null>(null);
+  const [source, setSource] = useState<PersonOption | null>(initialSource);
   const [newSource, setNewSource] = useState({ phone: "", email: "" });
   const personOptions = useSuggest<PersonOption>((s) => (s.length >= 2 && !source ? `/api/persons?q=${encodeURIComponent(s)}` : null), sourceQ);
   const [sourceNote, setSourceNote] = useState("");

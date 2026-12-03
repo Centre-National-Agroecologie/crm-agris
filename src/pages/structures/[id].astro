@@ -1,0 +1,12 @@
+---
+import Layout from "@/layouts/Layout.astro";
+import StructureSheet from "@/components/StructureSheet";
+import { getStructure, STRUCTURE_TYPE_LABELS } from "@/lib/structures";
+
+const id = Number(Astro.params.id);
+const structure = Number.isInteger(id) ? await getStructure(id) : null;
+if (!structure) return new Response("Structure introuvable", { status: 404 });
+---
+<Layout title={structure.name}>
+  <StructureSheet client:load initial={structure} typeLabels={STRUCTURE_TYPE_LABELS} />
+</Layout>

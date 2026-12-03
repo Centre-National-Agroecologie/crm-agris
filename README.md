@@ -65,14 +65,20 @@ Sous WSL avec le certificat mkcert, Claude Code doit faire confiance à l'autori
 
 Outils exposés :
 
-- Fermes : `search_farms`, `get_farm`, `create_farm`, `update_farm`, `import_farms` (import groupé avec simulation et détection de doublons)
+- Fermes : `search_farms` (dont fiches incomplètes ou à vérifier), `get_farm`, `create_farm`, `update_farm`, `import_farms` (import groupé avec simulation et détection de doublons)
+- Doublons : `find_duplicate_farms`, `merge_farms`, `mark_farms_distinct`
 - Personnes (agriculteurs, conseillers) : `search_persons`, `get_person`, `create_person`, `update_person`, `link_person_to_farm`, `unlink_person_from_farm`
-- Projets et structures : `list_projects`, `add_to_project`, `list_structures`
+- Conseillers : `search_advisors` (multicritère, y compris sur les fermes suivies)
+- Structures : `list_structures`, `get_structure`, `create_structure`, `update_structure` (rattacher personnes et fermes)
+- Projets : `list_projects`, `add_to_project`
 - Divers : `list_tags`, `geocode_address`, `add_history_event`
 
 Le serveur envoie des consignes à Claude à la connexion (`INSTRUCTIONS` dans `src/lib/mcp.ts`) : chercher avant de créer,
 ne rien inventer, toujours indiquer la source, présenter le plan avant un import. Toute écriture via MCP est tracée
 dans l'historique (origine `mcp`).
+
+Les imports (Triple Performance, tableurs…) passent par Claude et le MCP (`import_farms`, `update_farm`, `list_tags`) :
+pas d'importeur dédié dans l'application.
 
 ## Production
 
@@ -93,6 +99,10 @@ src/
   db/schema.ts        Modèle de données (commenté) — source de vérité des migrations
   lib/                Logique métier, partagée entre pages, API et MCP
     farms.ts          Recherche à facettes, fiche, création rapide, mise à jour historisée
+    persons.ts        Personnes (agriculteurs, conseillers) : fiche, création, mise à jour, liens aux fermes
+    advisors.ts       Recherche multicritère des conseillers
+    structures.ts     Structures et leurs rattachements
+    complete.ts       Page « À compléter » : liste et enregistrement groupé
     history.ts        Historique des interactions (automatique + manuel)
     dedup*.ts         Détection de doublons, refus mémorisés, fusion
     auth.ts           Google Workspace + sessions
@@ -114,18 +124,21 @@ Fait dans l'initialisation :
 - [x] Recherche fermes : facettes avec compteurs, scroll infini, carte, export Excel
 - [x] Création rapide de ferme (contacts multiples, adresse géocodée, contact source créé à la volée, tags autocomplétés)
 - [x] Fiche ferme modifiable sur place (champs, contacts, conseillers, structures, tags, liens, projets, statut, « à vérifier »), historique
-- [x] Serveur MCP + jetons d'API (fermes, personnes, projets, historique)
-- [x] Services de dédoublonnage (détection, refus, fusion) — sans interface
+- [x] Conseillers : recherche multicritère (thématiques, structures, départements, « suit des fermes ayant… ») en liste ou carte, avec nombre de fermes suivies et dernière interaction
+- [x] Fiche personne (agriculteur/conseiller) modifiable : coordonnées, localisation, structures, thématiques, fermes connues et carte, ajout d'une ferme depuis la fiche, projets, statut, historique
+- [x] Structures : liste, création, fiche modifiable ; liens personnes/fermes éditables depuis chaque fiche
+- [x] Serveur MCP + jetons d'API (fermes, personnes, conseillers, structures, projets, historique)
+- [x] Dédoublonnage : paires candidates (téléphone, email, nom, GPS), choix champ par champ, fusion de l'historique et des liens, refus mémorisé
+- [x] Page « À compléter » : saisie en tableau des infos manquantes (adresse géocodée, téléphone, email, contact, description) et file « à vérifier », un seul bouton Enregistrer (Ctrl+S)
 - [x] Docker dev/prod, CI, script de déploiement, tests unitaires
 
 À faire :
 
-- [ ] Conseillers : recherche multicritère + carto, fiche (structures, agris connus, ajout d'agri depuis la fiche)
-- [ ] Structures : liste, fiche, liens n-n éditables depuis chaque fiche
-- [ ] Interface de dédoublonnage (choix champ par champ, refus de fusion)
-- [ ] Page « À compléter » : saisie en tableau des infos manquantes, un seul bouton Enregistrer
-- [ ] Import des cultures et leviers depuis Triple Performance ; import d'une fiche Triple Performance / d'un Excel
 - [ ] Synchronisation HubSpot des contacts `hubspot_opt_in`
-- [ ] Carte : endpoint dédié renvoyant tous les points (aujourd'hui, seulement les fermes chargées dans la liste)
+- [ ] Cartes : endpoint dédié renvoyant tous les points (aujourd'hui, seulement les fiches chargées dans la liste)
+- [ ] Liste des agriculteurs (personnes non conseillers) : pour l'instant accessibles via les fiches fermes
 - [ ] Projets : CRUD
 - [ ] Tests d'intégration (base MySQL de test)
+- [ ] Fusionner les deux recherches Carte/Liste (afficher la carte en permanence dans la recherche)
+- [ ] Ajouter une entrée par projet
+- [ ] Avoir une recherche de tout (fermes, conseillers, projets, ....)

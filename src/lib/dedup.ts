@@ -15,6 +15,7 @@ import {
   historySubjects,
   persons,
   projectFarms,
+  tags,
   type Farm,
 } from "@/db/schema";
 import { recordEvent } from "./history";
@@ -55,13 +56,68 @@ export async function findDuplicateFarms() {
   return candidatePairs(await loadFarmFingerprints()).filter((p) => !dismissed.has(`${p.a.id}-${p.b.id}`));
 }
 
-/** Mémorise que deux fermes sont distinctes : la paire ne sera plus proposée. */
-export async function dismissDuplicate(idA: number, idB: number, userId: number | null) {
-  const [a, b] = idA < idB ? [idA, idB] : [idB, idA];
-  await db.insert(farmDuplicateDismissals).values({ farmIdA: a, farmIdB: b, decidedBy: userId }).onDuplicateKeyUpdate({ set: { decidedBy: userId } });
+type Ctx = { authorId: number | null; origin?: string };
+
+/**
+ * Paires candidates enrichies pour l'écran de dédoublonnage : tous les champs fusionnables des deux fermes,
+ * leurs contacts, tags et nombre d'événements d'historique.
+ */
+export async function listDuplicateCandidates(limit = 20) {
+  const all = await findDuplicateFarms();
+  const pairs = all.slice(0, limit);
+  const ids = [...new Set(pairs.flatMap((p) => [p.a.id, p.b.id]))];
+  if (!ids.length) return { total: 0, pairs: [] };
+  const [rows, contacts, tagRows, eventCounts] = await Promise.all([
+    db.select().from(farms).where(inArray(farms.id, ids)),
+    db
+      .select({ farmId: farmContacts.farmId, firstName: persons.firstName, lastName: persons.lastName, phone: persons.phone, email: persons.email })
+      .from(farmContacts)
+      .innerJoin(persons, eq(persons.id, farmContacts.personId))
+      .where(inArray(farmContacts.farmId, ids)),
+    db
+      .select({ farmId: farmTags.farmId, name: tags.name })
+      .from(farmTags)
+      .innerJoin(tags, eq(tags.id, farmTags.tagId))
+      .where(inArray(farmTags.farmId, ids)),
+    db
+      .select({ farmId: historySubjects.subjectId, count: sql<number>`count(*)` })
+      .from(historySubjects)
+      .where(and(eq(historySubjects.subjectType, "farm"), inArray(historySubjects.subjectId, ids)))
+      .groupBy(historySubjects.subjectId),
+  ]);
+  const detail = (id: number) => {
+    const farm = rows.find((r) => r.id === id)!;
+    return {
+      ...farm,
+      contacts: contacts.filter((c) => c.farmId === id).map(({ farmId: _, ...c }) => c),
+      tags: tagRows.filter((t) => t.farmId === id).map((t) => t.name),
+      eventCount: Number(eventCounts.find((e) => e.farmId === id)?.count ?? 0),
+    };
+  };
+  return { total: all.length, pairs: pairs.map((p) => ({ a: detail(p.a.id), b: detail(p.b.id), reasons: p.reasons })) };
 }
 
-const MERGEABLE_FIELDS = ["name", "description", "address", "postalCode", "city", "department", "inseeCode", "lat", "lng", "sizeHa", "uth", "particularities", "email", "phone", "reviewNote", "sourcePersonId", "status", "statusReason"] as const satisfies readonly (keyof Farm)[];
+/** Mémorise que deux fermes sont distinctes : la paire ne sera plus proposée. */
+export async function dismissDuplicate(idA: number, idB: number, ctx: Ctx) {
+  const [a, b] = idA < idB ? [idA, idB] : [idB, idA];
+  await db.transaction(async (tx) => {
+    await tx.insert(farmDuplicateDismissals).values({ farmIdA: a, farmIdB: b, decidedBy: ctx.authorId }).onDuplicateKeyUpdate({ set: { decidedBy: ctx.authorId } });
+    const names = await tx.select({ id: farms.id, name: farms.name }).from(farms).where(inArray(farms.id, [a, b]));
+    const name = (id: number) => names.find((n) => n.id === id)?.name ?? `#${id}`;
+    await recordEvent(
+      {
+        subjects: [{ type: "farm", id: a }, { type: "farm", id: b }],
+        kind: "note",
+        text: `« ${name(a)} » et « ${name(b)} » sont deux fermes distinctes (pas de fusion)`,
+        authorId: ctx.authorId,
+        origin: ctx.origin,
+      },
+      tx,
+    );
+  });
+}
+
+export const MERGEABLE_FIELDS = ["name", "description", "address", "postalCode", "city", "department", "inseeCode", "lat", "lng", "sizeHa", "uth", "particularities", "email", "phone", "reviewNote", "sourcePersonId", "status", "statusReason"] as const satisfies readonly (keyof Farm)[];
 export type MergeChoices = Partial<Record<(typeof MERGEABLE_FIELDS)[number], "keep" | "other">>;
 
 /**
@@ -69,13 +125,14 @@ export type MergeChoices = Partial<Record<(typeof MERGEABLE_FIELDS)[number], "ke
  * (par défaut celle de la ferme conservée, ou celle de l'autre si la conservée est vide).
  * Les liens n-n et l'historique sont réunis ; la ferme absorbée est marquée `mergedIntoId`.
  */
-export async function mergeFarms(keepId: number, removeId: number, choices: MergeChoices, userId: number | null) {
+export async function mergeFarms(keepId: number, removeId: number, choices: MergeChoices, ctx: Ctx) {
   if (keepId === removeId) throw new Error("Impossible de fusionner une ferme avec elle-même");
   await db.transaction(async (tx) => {
     const found = await tx.select().from(farms).where(inArray(farms.id, [keepId, removeId]));
     const keep = found.find((f) => f.id === keepId);
     const other = found.find((f) => f.id === removeId);
     if (!keep || !other) throw new Error("Ferme introuvable");
+    if (keep.mergedIntoId || other.mergedIntoId) throw new Error("L'une des deux fermes a déjà été fusionnée");
 
     const update: Partial<Farm> = {};
     for (const field of MERGEABLE_FIELDS) {
@@ -102,7 +159,8 @@ export async function mergeFarms(keepId: number, removeId: number, choices: Merg
         kind: "merged",
         text: `Fusion de « ${other.name} » (#${removeId}) dans cette fiche`,
         data: { removedFarm: other, choices },
-        authorId: userId,
+        authorId: ctx.authorId,
+        origin: ctx.origin,
       },
       tx,
     );

@@ -1,9 +1,9 @@
 import { useEffect, useRef } from "react";
 import "leaflet/dist/leaflet.css";
 
-type Point = { id: number; name: string; lat: number | null; lng: number | null };
+type Point = { id: number; name: string; lat: number | null; lng: number | null; href?: string; color?: string };
 
-/** Carte des fermes (Leaflet + fond OpenStreetMap), centrée sur la France métropolitaine. */
+/** Carte de points (fermes par défaut, ou tout point avec `href`) — Leaflet + OpenStreetMap, centrée sur la France. */
 export default function FarmMap({ farms, height = 600 }: { farms: Point[]; height?: number }) {
   const container = useRef<HTMLDivElement>(null);
 
@@ -19,8 +19,8 @@ export default function FarmMap({ farms, height = 600 }: { farms: Point[]; heigh
       }).addTo(map);
       const located = farms.filter((f) => f.lat != null && f.lng != null);
       for (const f of located) {
-        L.circleMarker([f.lat!, f.lng!], { radius: 6, color: "#2f6b3a", fillOpacity: 0.8 })
-          .bindPopup(`<a href="/fermes/${f.id}">${f.name.replace(/</g, "&lt;")}</a>`)
+        L.circleMarker([f.lat!, f.lng!], { radius: 6, color: f.color ?? "#2f6b3a", fillOpacity: 0.8 })
+          .bindPopup(`<a href="${f.href ?? `/fermes/${f.id}`}">${f.name.replace(/</g, "&lt;")}</a>`)
           .addTo(map);
       }
       if (located.length) map.fitBounds(L.latLngBounds(located.map((f) => [f.lat!, f.lng!])), { maxZoom: 12, padding: [20, 20] });

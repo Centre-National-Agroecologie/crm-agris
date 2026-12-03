@@ -1,7 +1,9 @@
 ---
 import Layout from "@/layouts/Layout.astro";
+import StructureList from "@/components/StructureList";
+import { STRUCTURE_TYPE_LABELS } from "@/lib/structures";
 ---
 <Layout title="Structures">
   <h1>Structures</h1>
-  <p class="muted">À venir — voir la feuille de route dans le README.</p>
+  <StructureList client:load typeLabels={STRUCTURE_TYPE_LABELS} />
 </Layout>

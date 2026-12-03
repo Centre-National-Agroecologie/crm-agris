@@ -52,3 +52,13 @@ test("emptyToNull efface les chaînes vides sans toucher au reste", async () => 
   const { emptyToNull } = await import("@/lib/normalize");
   expect(emptyToNull({ a: "", b: "  ", c: "x", d: 0, e: undefined }) as Record<string, unknown>).toEqual({ a: null, b: null, c: "x", d: 0, e: undefined });
 });
+
+test("strictPhone / strictEmail : vide → null, invalide → erreur", async () => {
+  const { strictEmail, strictPhone } = await import("@/lib/normalize");
+  expect(strictPhone("")).toBeNull();
+  expect(strictPhone("06 12 34 56 78")).toBe("+33612345678");
+  expect(() => strictPhone("12")).toThrow("Téléphone invalide");
+  expect(strictEmail(" ")).toBeNull();
+  expect(strictEmail("A@B.fr")).toBe("a@b.fr");
+  expect(() => strictEmail("pas-un-email")).toThrow("Email invalide");
+});

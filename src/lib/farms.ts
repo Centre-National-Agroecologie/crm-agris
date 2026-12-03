@@ -21,7 +21,7 @@ import {
   linkKinds,
 } from "@/db/schema";
 import { diff, listEvents, recordEvent } from "./history";
-import { departmentFromPostalCode, emptyToNull, normalizeEmail, normalizePhone } from "./normalize";
+import { departmentFromPostalCode, emptyToNull, normalizeEmail, normalizePhone, strictEmail, strictPhone } from "./normalize";
 import { isSamePerson } from "./person-rules";
 import { findOrCreateProject } from "./projects";
 import { findOrCreateStructure, structureRef } from "./structures";
@@ -41,6 +41,8 @@ export const farmSearchSchema = z.object({
   toReview: z.coerce.boolean().default(false),
   /** Fermes auxquelles il manque une info (page "Ajout d'informations") */
   missing: z.array(z.enum(["address", "gps", "phone", "email", "contact", "description"])).default([]),
+  /** Avec `missing` : il manque AU MOINS UNE des infos (par défaut : toutes) */
+  missingAny: z.coerce.boolean().default(false),
   offset: z.coerce.number().int().min(0).default(0),
   limit: z.coerce.number().int().min(1).max(500).default(50),
 });
@@ -86,6 +88,7 @@ function buildWhere(f: z.output<typeof farmSearchSchema>): SQL | undefined {
   if (f.advisorId) {
     conds.push(inArray(farms.id, db.select({ id: advisorFarms.farmId }).from(advisorFarms).where(eq(advisorFarms.advisorId, f.advisorId))));
   }
+  const missingConds: SQL[] = [];
   for (const m of f.missing) {
     const contactsWith = (col: typeof persons.phone | typeof persons.email) =>
       db
@@ -93,14 +96,15 @@ function buildWhere(f: z.output<typeof farmSearchSchema>): SQL | undefined {
         .from(farmContacts)
         .innerJoin(persons, eq(persons.id, farmContacts.personId))
         .where(sql`${col} is not null and ${col} <> ''`);
-    if (m === "address") conds.push(sql`(${farms.address} is null or ${farms.address} = '')`);
-    if (m === "gps") conds.push(sql`${farms.lat} is null`);
-    if (m === "description") conds.push(sql`(${farms.description} is null or ${farms.description} = '')`);
+    if (m === "address") missingConds.push(sql`(${farms.address} is null or ${farms.address} = '')`);
+    if (m === "gps") missingConds.push(sql`${farms.lat} is null`);
+    if (m === "description") missingConds.push(sql`(${farms.description} is null or ${farms.description} = '')`);
     // Téléphone / email manquants : ni sur la ferme, ni sur aucun de ses contacts
-    if (m === "phone") conds.push(sql`${farms.phone} is null and ${farms.id} not in (${contactsWith(persons.phone)})`);
-    if (m === "email") conds.push(sql`${farms.email} is null and ${farms.id} not in (${contactsWith(persons.email)})`);
-    if (m === "contact") conds.push(sql`${farms.id} not in (select farm_id from farm_contacts)`);
+    if (m === "phone") missingConds.push(sql`(${farms.phone} is null and ${farms.id} not in (${contactsWith(persons.phone)}))`);
+    if (m === "email") missingConds.push(sql`(${farms.email} is null and ${farms.id} not in (${contactsWith(persons.email)}))`);
+    if (m === "contact") missingConds.push(sql`${farms.id} not in (select farm_id from farm_contacts)`);
   }
+  if (missingConds.length) conds.push(f.missingAny ? or(...missingConds) : and(...missingConds));
   return and(...conds);
 }
 
@@ -340,12 +344,12 @@ export async function createFarm(input: FarmCreate, ctx: { authorId: number | nu
   });
 }
 
-/** Autocomplétion des vocabulaires */
-export async function suggestTags(category: (typeof tagCategories)[number], q: string, limit = 20) {
+/** Autocomplétion des vocabulaires (une catégorie, ou toutes si non précisée) */
+export async function suggestTags(category: (typeof tagCategories)[number] | undefined, q: string, limit = 20) {
   return db
-    .select({ id: tags.id, name: tags.name })
+    .select({ id: tags.id, name: tags.name, category: tags.category })
     .from(tags)
-    .where(and(eq(tags.category, category), like(tags.name, `%${q}%`)))
+    .where(and(category ? eq(tags.category, category) : undefined, like(tags.name, `%${q}%`)))
     .orderBy(asc(tags.name))
     .limit(limit);
 }
@@ -407,8 +411,8 @@ export async function updateFarm(id: number, input: FarmUpdate, ctx: { authorId:
     const values = {
       ...emptyToNull(fields),
       ...(fields.postalCode !== undefined ? { department: departmentFromPostalCode(fields.postalCode) ?? fields.department } : {}),
-      ...(fields.email !== undefined ? { email: normalizeEmail(fields.email) } : {}),
-      ...(fields.phone !== undefined ? { phone: normalizePhone(fields.phone) } : {}),
+      ...(fields.email !== undefined ? { email: strictEmail(fields.email) } : {}),
+      ...(fields.phone !== undefined ? { phone: strictPhone(fields.phone) } : {}),
       ...(fields.reviewNote !== undefined ? { reviewNote: fields.reviewNote || null } : {}),
     };
     const changes = diff(before, values);
@@ -441,7 +445,8 @@ export async function updateFarm(id: number, input: FarmUpdate, ctx: { authorId:
     if (Object.keys(changes).length || relationsChanged) {
       await recordEvent(
         {
-          subjects: [{ type: "farm", id }],
+          // L'événement apparaît aussi dans l'historique des structures rattachées ou détachées
+          subjects: [{ type: "farm", id }, ...[...addedStructureIds, ...(removeStructureIds ?? [])].map((sid) => ({ type: "structure" as const, id: sid }))],
           kind: changes.status ? "status_changed" : "updated",
           text: ctx.note ?? null,
           data: {

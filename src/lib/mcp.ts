@@ -16,9 +16,12 @@ import { geocode } from "./geocode";
 import { recordEvent } from "./history";
 import { historyKinds, historySubjectTypes } from "@/db/schema";
 import { createPerson, getPerson, linkPersonToFarm, personCreateSchema, personUpdateSchema, searchPersons, unlinkPersonFromFarm, updatePerson } from "./persons";
-import { searchStructures } from "./structures";
+import { searchAdvisors } from "./advisors";
+import { createStructure, getStructure, searchStructures, structureCreateSchema, structureUpdateSchema, updateStructure } from "./structures";
+import { structureTypes } from "@/db/schema";
 import { findOrCreateProject, searchProjects } from "./projects";
 import { importFarms, importSchema } from "./import";
+import { dismissDuplicate, listDuplicateCandidates, MERGEABLE_FIELDS, mergeFarms } from "./dedup";
 import { projectFarms, projectPersons } from "@/db/schema";
 
 /** Consignes envoyées à tout client MCP à la connexion */
@@ -76,7 +79,8 @@ export function buildMcpServer(user: User) {
         q: z.string().optional(),
         tagIds: z.array(z.number().int()).optional().describe("La ferme doit avoir tous ces tags (voir list_tags)"),
         departments: z.array(z.string()).optional().describe('Codes département, ex. ["35", "2A"]'),
-        missing: z.array(z.enum(["address", "gps", "phone", "email", "contact", "description"])).optional(),
+        missing: z.array(z.enum(["address", "gps", "phone", "email", "contact", "description"])).optional().describe("Fermes auxquelles il manque ces infos"),
+        missingAny: z.boolean().optional().describe("Avec missing : il manque au moins une des infos (par défaut : toutes)"),
         toReview: z.boolean().optional().describe("Uniquement les fiches marquées à vérifier (reviewNote)"),
         includeInactive: z.boolean().optional(),
         offset: z.number().int().optional(),
@@ -96,8 +100,8 @@ export function buildMcpServer(user: User) {
   server.registerTool(
     "list_tags",
     {
-      description: "Cherche dans les vocabulaires (ateliers/OTEX, cultures, leviers, matériel, élevages, sols) pour obtenir des ids de tags.",
-      inputSchema: { category: z.enum(tagCategories), q: z.string().default("") },
+      description: "Cherche dans les vocabulaires (ateliers/OTEX, cultures, leviers, matériel, élevages, sols) pour obtenir des ids de tags. Sans catégorie, cherche dans tous.",
+      inputSchema: { category: z.enum(tagCategories).optional(), q: z.string().default("") },
       annotations: { readOnlyHint: true },
     },
     async ({ category, q }) => json(await suggestTags(category, q, 50)),
@@ -224,8 +228,102 @@ export function buildMcpServer(user: User) {
 
   server.registerTool(
     "list_structures",
-    { description: "Cherche des structures (lycées agricoles, chambres, instituts, CFPPA, réseaux…) par nom.", inputSchema: { q: z.string().optional() }, annotations: { readOnlyHint: true } },
-    async ({ q }) => json(await searchStructures(q, 50)),
+    {
+      description: "Cherche des structures (lycées agricoles, chambres, instituts, CFPPA, réseaux…) par nom ou commune, avec le nombre de personnes et de fermes rattachées.",
+      inputSchema: { q: z.string().optional(), type: z.enum(structureTypes).optional() },
+      annotations: { readOnlyHint: true },
+    },
+    async ({ q, type }) => json(await searchStructures(q, 50, type)),
+  );
+
+  server.registerTool(
+    "get_structure",
+    { description: "Fiche d'une structure : personnes et fermes rattachées, historique.", inputSchema: { id: z.number().int() }, annotations: { readOnlyHint: true } },
+    async ({ id }) => json((await getStructure(id)) ?? { error: `Structure #${id} introuvable` }),
+  );
+
+  server.registerTool(
+    "create_structure",
+    {
+      description: "Crée une structure (renvoie l'existante si le nom existe déjà : vérifier d'abord avec list_structures). Rattacher ensuite des personnes/fermes avec update_structure.",
+      inputSchema: { note: z.string().optional().describe("D'où vient l'information"), ...structureCreateSchema.shape },
+    },
+    async ({ note, ...args }) => {
+      const res = await createStructure(args, { ...ctx, note });
+      return json({ ...res, url: `${process.env.APP_URL}/structures/${res.id}` });
+    },
+  );
+
+  server.registerTool(
+    "update_structure",
+    {
+      description:
+        "Met à jour une structure et rattache/détache des personnes (addPersonIds/removePersonIds) et des fermes (addFarmIds/removeFarmIds). Chaîne vide = champ effacé. Tracé dans l'historique de la structure et des fiches concernées.",
+      inputSchema: { id: z.number().int(), note: z.string().optional(), ...structureUpdateSchema.shape },
+    },
+    async ({ id, note, ...fields }) => json(await updateStructure(id, fields, { ...ctx, note })),
+  );
+
+  server.registerTool(
+    "search_advisors",
+    {
+      description:
+        "Recherche multicritère de conseillers : texte (nom, email, structure, commune), thématiques (tagIds), structures, départements (du conseiller OU d'une ferme qu'il suit), farmTagIds (suit au moins une ferme ayant tous ces tags, ex. maraîchage). Renvoie le nombre de fermes suivies et la date de dernière interaction.",
+      inputSchema: {
+        q: z.string().optional(),
+        tagIds: z.array(z.number().int()).optional(),
+        structureIds: z.array(z.number().int()).optional(),
+        departments: z.array(z.string()).optional(),
+        farmTagIds: z.array(z.number().int()).optional(),
+        toReview: z.boolean().optional(),
+        includeInactive: z.boolean().optional(),
+        offset: z.number().int().optional(),
+        limit: z.number().int().max(200).optional(),
+      },
+      annotations: { readOnlyHint: true },
+    },
+    async (args) => json(await searchAdvisors(args)),
+  );
+
+  server.registerTool(
+    "find_duplicate_farms",
+    {
+      description:
+        "Paires de fermes qui semblent être des doublons (même téléphone, email, nom ou lieu), avec le détail des deux fiches. Les paires déjà déclarées distinctes ne sont pas proposées.",
+      inputSchema: { limit: z.number().int().max(100).optional() },
+      annotations: { readOnlyHint: true },
+    },
+    async ({ limit }) => json(await listDuplicateCandidates(limit ?? 20)),
+  );
+
+  server.registerTool(
+    "merge_farms",
+    {
+      description:
+        "Fusionne removeId dans keepId (irréversible depuis l'outil : faire valider la paire et les valeurs gardées par l'utilisateur). Pour chaque champ, choices indique la valeur gardée : \"keep\" (ferme conservée) ou \"other\" ; par défaut celle de la ferme conservée, ou de l'autre si elle est vide. Contacts, tags, liens, projets, structures et historique sont réunis.",
+      inputSchema: {
+        keepId: z.number().int(),
+        removeId: z.number().int(),
+        choices: z.partialRecord(z.enum(MERGEABLE_FIELDS), z.enum(["keep", "other"])).optional(),
+      },
+      annotations: { destructiveHint: true },
+    },
+    async ({ keepId, removeId, choices }) => {
+      await mergeFarms(keepId, removeId, choices ?? {}, ctx);
+      return json({ merged: true, url: `${process.env.APP_URL}/fermes/${keepId}` });
+    },
+  );
+
+  server.registerTool(
+    "mark_farms_distinct",
+    {
+      description: "Indique que deux fermes proposées comme doublons sont bien différentes : la paire ne sera plus proposée.",
+      inputSchema: { farmIdA: z.number().int(), farmIdB: z.number().int() },
+    },
+    async ({ farmIdA, farmIdB }) => {
+      await dismissDuplicate(farmIdA, farmIdB, ctx);
+      return json({ ok: true });
+    },
   );
 
   server.registerTool(

@@ -59,3 +59,17 @@ td.actions { text-align: right; width: 2rem; }
 ul.history { padding-left: 1rem; }
 ul.history li { margin-bottom: 0.5rem; }
 @media (max-width: 900px) { .sheet-grid { grid-template-columns: 1fr; } }
+/* --- À compléter --- */
+.save-bar { position: sticky; top: 0; z-index: 500; display: flex; gap: 1rem; align-items: center; padding: 0.6rem 0; background: var(--bg, #f6f8f6); }
+table.complete td { vertical-align: top; }
+table.complete .autocomplete { min-width: 14rem; }
+table.complete tr.dirty { background: var(--green-light); }
+.contact-inputs { display: grid; grid-template-columns: 1fr 1fr; gap: 0.2rem; min-width: 16rem; }
+/* --- Doublons --- */
+table.compare { margin: 0.5rem 0; }
+table.compare th.kept { background: var(--green-light); }
+table.compare th label { display: inline; }
+table.compare td.pick { cursor: pointer; }
+table.compare td.pick:hover { background: #f1f4f2; }
+table.compare td.chosen { background: var(--green-light); font-weight: 600; }
+section.card + section.card { margin-top: 1rem; }

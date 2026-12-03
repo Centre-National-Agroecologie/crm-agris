@@ -7,10 +7,10 @@ import type { getFarm } from "@/lib/farms";
 import { formatPhone } from "@/lib/normalize";
 import FarmMap from "./FarmMap";
 import { api, Autocomplete, Chip, Editable } from "./inputs";
+import { AddPerson, HistoryPanel, StatusPanel, fullName, searchJson } from "./shared";
 
 type Farm = NonNullable<Awaited<ReturnType<typeof getFarm>>>;
 type FarmPatch = Record<string, unknown> & { note?: string };
-type PersonOption = { id: number; firstName: string | null; lastName: string; email: string | null; phone: string | null; isAdvisor: boolean };
 type Named = { id: number; name: string };
 type Geo = { label: string; address: string; postalCode: string; city: string; inseeCode: string; department: string | null; lat: number; lng: number; precision: string; reliable: boolean; warning?: string };
 
@@ -22,18 +22,6 @@ const TAG_CATEGORIES = [
   ["materiel", "Parc matériel"],
   ["sol", "Sol"],
 ] as const;
-const KIND_LABELS: Record<string, string> = {
-  note: "Note",
-  call: "Appel",
-  email: "Email",
-  meeting: "Rencontre",
-  visit: "Visite",
-  created: "Création",
-  updated: "Modification",
-  status_changed: "Statut",
-  merged: "Fusion",
-  imported: "Import",
-};
 const LINK_KINDS = [
   ["triple_performance", "Triple Performance"],
   ["website", "Site de la ferme"],
@@ -42,57 +30,12 @@ const LINK_KINDS = [
   ["other", "Autre"],
 ] as const;
 
-const fullName = (p: { firstName: string | null; lastName: string }) => [p.firstName, p.lastName].filter(Boolean).join(" ");
-const fmtDate = (d: string | Date) => new Date(d).toLocaleDateString("fr-FR", { day: "numeric", month: "short", year: "numeric" });
 const toNumber = (v: string) => (v.trim() === "" ? null : Number(v.replace(",", ".")));
-const searchJson = <T,>(url: string) => fetch(url).then((r) => r.json() as Promise<T>);
-
-/** Ajout d'une personne : existante (autocomplétion) ou nouvelle (petit formulaire) */
-function AddPerson({ as, onAdd }: { as: "contact" | "advisor"; onAdd: (person: Record<string, unknown>) => Promise<unknown> }) {
-  const [draft, setDraft] = useState<{ firstName: string; lastName: string; phone: string; email: string } | null>(null);
-  if (draft) {
-    return (
-      <form
-        className="inline-form"
-        onSubmit={async (e) => {
-          e.preventDefault();
-          await onAdd(draft);
-          setDraft(null);
-        }}
-      >
-        <input placeholder="Prénom" value={draft.firstName} onChange={(e) => setDraft({ ...draft, firstName: e.target.value })} />
-        <input placeholder="Nom *" required value={draft.lastName} onChange={(e) => setDraft({ ...draft, lastName: e.target.value })} />
-        <input placeholder="Téléphone" type="tel" value={draft.phone} onChange={(e) => setDraft({ ...draft, phone: e.target.value })} />
-        <input placeholder="Email" type="email" value={draft.email} onChange={(e) => setDraft({ ...draft, email: e.target.value })} />
-        <button type="submit">Ajouter</button>
-        <button type="button" className="secondary" onClick={() => setDraft(null)}>
-          Annuler
-        </button>
-      </form>
-    );
-  }
-  return (
-    <Autocomplete<PersonOption>
-      placeholder={as === "contact" ? "+ Ajouter un contact (nom, email, téléphone)" : "+ Ajouter un conseiller"}
-      minChars={2}
-      search={(q) => searchJson(`/api/persons?q=${encodeURIComponent(q)}`)}
-      label={(p) => fullName(p) + (p.email ? ` (${p.email})` : p.phone ? ` (${formatPhone(p.phone)})` : "") + (p.isAdvisor ? " · conseiller" : "")}
-      onPick={(p) => onAdd({ id: p.id, lastName: p.lastName })}
-      createLabel={(q) => `Nouvelle personne « ${q} »…`}
-      onCreate={(q) => {
-        const [first, ...rest] = q.split(" ");
-        setDraft(rest.length ? { firstName: first!, lastName: rest.join(" "), phone: "", email: "" } : { firstName: "", lastName: q, phone: "", email: "" });
-      }}
-    />
-  );
-}
 
 export default function FarmSheet({ initial }: { initial: Farm }) {
   const [farm, setFarm] = useState(initial);
   const [error, setError] = useState<string | null>(null);
   const [newLink, setNewLink] = useState({ url: "", label: "", kind: "other" });
-  const [newEvent, setNewEvent] = useState({ kind: "note", text: "" });
-  const [statusReason, setStatusReason] = useState<string | null>(null);
 
   const reload = async () => setFarm(await api<Farm>(`/api/farms/${farm.id}`, "GET"));
   /** Toute modification passe par ici : enregistrement, puis rechargement de la fiche (et de l'historique) */
@@ -155,7 +98,10 @@ export default function FarmSheet({ initial }: { initial: Farm }) {
                       <Editable value={p.firstName} placeholder="Prénom" onSave={(v) => patchPerson(p.id, { firstName: v })} />{" "}
                       <strong>
                         <Editable value={p.lastName} onSave={(v) => patchPerson(p.id, { lastName: v })} />
-                      </strong>
+                      </strong>{" "}
+                      <a href={`/personnes/${p.id}`} title="Fiche de la personne">
+                        ↗
+                      </a>
                     </td>
                     <td>
                       <Editable value={p.phone} type="tel" placeholder="Téléphone" display={formatPhone(p.phone)} onSave={(v) => patchPerson(p.id, { phone: v })} />
@@ -173,7 +119,7 @@ export default function FarmSheet({ initial }: { initial: Farm }) {
               </tbody>
             </table>
             {farm.contacts.length === 0 && farm.sourcePerson && <p className="muted">Pas de contact direct : passer par {fullName(farm.sourcePerson)}.</p>}
-            <AddPerson as="contact" onAdd={addPerson("contact")} />
+            <AddPerson placeholder="+ Ajouter un contact (nom, email, téléphone)" onAdd={addPerson("contact")} />
 
             <p>
               <span className="muted">Coordonnées de la ferme : </span>
@@ -185,17 +131,17 @@ export default function FarmSheet({ initial }: { initial: Farm }) {
             <h4>Conseillers en lien</h4>
             <div>
               {farm.advisors.map(({ advisor: a }) => (
-                <Chip key={a.id} onRemove={() => removePerson("advisor", a.id, fullName(a))}>
+                <Chip key={a.id} href={`/personnes/${a.id}`} onRemove={() => removePerson("advisor", a.id, fullName(a))}>
                   {fullName(a)}
                 </Chip>
               ))}
             </div>
-            <AddPerson as="advisor" onAdd={addPerson("advisor")} />
+            <AddPerson placeholder="+ Ajouter un conseiller" onAdd={addPerson("advisor")} />
 
             <h4>Structures</h4>
             <div>
               {farm.structures.map(({ structure: s }) => (
-                <Chip key={s.id} onRemove={() => patch({ removeStructureIds: [s.id] })}>
+                <Chip key={s.id} href={`/structures/${s.id}`} onRemove={() => patch({ removeStructureIds: [s.id] })}>
                   {s.name}
                 </Chip>
               ))}
@@ -326,78 +272,12 @@ export default function FarmSheet({ initial }: { initial: Farm }) {
             />
           </section>
 
-          <section className="card">
-            <h3>Historique</h3>
-            <form
-              className="inline-form"
-              onSubmit={async (e) => {
-                e.preventDefault();
-                await run(() => api("/api/history", "POST", { subjectType: "farm", subjectId: farm.id, ...newEvent }));
-                setNewEvent({ kind: "note", text: "" });
-              }}
-            >
-              <select value={newEvent.kind} onChange={(e) => setNewEvent({ ...newEvent, kind: e.target.value })}>
-                {["note", "call", "email", "meeting", "visit"].map((k) => (
-                  <option key={k} value={k}>
-                    {KIND_LABELS[k]}
-                  </option>
-                ))}
-              </select>
-              <input required placeholder="Ajouter une interaction…" value={newEvent.text} onChange={(e) => setNewEvent({ ...newEvent, text: e.target.value })} />
-              <button type="submit">Ajouter</button>
-            </form>
-            <ul className="history">
-              {farm.history.map((e) => (
-                <li key={e.id}>
-                  <span className="muted">
-                    {fmtDate(e.occurredAt)} · {KIND_LABELS[e.kind] ?? e.kind} · {e.authorName ?? e.origin}
-                    {e.origin !== "web" && e.authorName ? ` (${e.origin})` : ""}
-                  </span>
-                  {e.text && <div>{e.text}</div>}
-                </li>
-              ))}
-            </ul>
-          </section>
+          <HistoryPanel subjectType="farm" subjectId={farm.id} history={farm.history} run={run} />
         </div>
 
         <aside className="sheet-side">
           {farm.lat != null && farm.lng != null && <FarmMap farms={[{ id: farm.id, name: farm.name, lat: farm.lat, lng: farm.lng }]} height={300} />}
-          <section className="card">
-            <h3>Statut</h3>
-            {active ? (
-              statusReason === null ? (
-                <button type="button" className="secondary" onClick={() => setStatusReason("")}>
-                  Ne plus solliciter cette ferme…
-                </button>
-              ) : (
-                <form
-                  className="inline-form"
-                  onSubmit={async (e) => {
-                    e.preventDefault();
-                    await patch({ status: "do_not_contact", statusReason, note: statusReason });
-                    setStatusReason(null);
-                  }}
-                >
-                  <input autoFocus required placeholder="Raison (ex. ferme arrêtée)" value={statusReason} onChange={(e) => setStatusReason(e.target.value)} />
-                  <button type="submit">Confirmer</button>
-                  <button type="button" className="secondary" onClick={() => setStatusReason(null)}>
-                    Annuler
-                  </button>
-                </form>
-              )
-            ) : (
-              <button type="button" className="secondary" onClick={() => patch({ status: "active", statusReason: "", note: "Ferme de nouveau sollicitable" })}>
-                Réactiver (peut de nouveau être sollicitée)
-              </button>
-            )}
-            {!farm.reviewNote && (
-              <p>
-                <button type="button" className="secondary" onClick={() => patch({ reviewNote: "À vérifier" })}>
-                  Signaler « à vérifier »
-                </button>
-              </p>
-            )}
-          </section>
+          <StatusPanel status={farm.status} hasReviewNote={!!farm.reviewNote} what="cette ferme" onPatch={patch} />
         </aside>
       </div>
     </div>
