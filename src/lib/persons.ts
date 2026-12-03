@@ -4,16 +4,27 @@
 import { and, asc, eq, inArray, like, or, sql } from "drizzle-orm";
 import { z } from "zod";
 import { db } from "@/db";
-import { advisorFarms, farmContacts, farms, persons, personStructures, projectPersons, structures, structureTypes } from "@/db/schema";
-import { findSamePerson, isoDate, personInput, upsertPerson } from "./farms";
+import { advisorFarms, farmContacts, farms, persons, personStructures, personTags, projectPersons, structures, structureTypes, tags } from "@/db/schema";
+import { farmCreateSchema, findSamePerson, isoDate, personInput, upsertPerson, upsertTag } from "./farms";
 import { diff, listEvents, recordEvent } from "./history";
-import { normalizeEmail, normalizePhone } from "./normalize";
+import { departmentFromPostalCode, normalizeEmail, normalizePhone } from "./normalize";
 import { findOrCreateProject } from "./projects";
 
 type Ctx = { authorId: number | null; origin?: string };
 
-export async function searchPersons(opts: { q?: string; isAdvisor?: boolean; limit?: number }) {
+export async function searchPersons(opts: { q?: string; isAdvisor?: boolean; tagIds?: number[]; departments?: string[]; toReview?: boolean; limit?: number }) {
   const conds = [];
+  if (opts.tagIds?.length) {
+    const withAll = db
+      .select({ id: personTags.personId })
+      .from(personTags)
+      .where(inArray(personTags.tagId, opts.tagIds))
+      .groupBy(personTags.personId)
+      .having(sql`count(distinct ${personTags.tagId}) = ${opts.tagIds.length}`);
+    conds.push(inArray(persons.id, withAll));
+  }
+  if (opts.departments?.length) conds.push(inArray(persons.department, opts.departments));
+  if (opts.toReview) conds.push(sql`${persons.reviewNote} is not null`);
   if (opts.q) {
     const term = `%${opts.q}%`;
     const phone = normalizePhone(opts.q);
@@ -36,14 +47,16 @@ export async function searchPersons(opts: { q?: string; isAdvisor?: boolean; lim
     .limit(opts.limit ?? 50);
   if (!rows.length) return [];
   const ids = rows.map((r) => r.id);
-  const [asContact, asAdvisor] = await Promise.all([
+  const [asContact, asAdvisor, tagRows] = await Promise.all([
     db.select({ personId: farmContacts.personId, farmId: farms.id, name: farms.name }).from(farmContacts).innerJoin(farms, eq(farms.id, farmContacts.farmId)).where(inArray(farmContacts.personId, ids)),
     db.select({ personId: advisorFarms.advisorId, farmId: farms.id, name: farms.name }).from(advisorFarms).innerJoin(farms, eq(farms.id, advisorFarms.farmId)).where(inArray(advisorFarms.advisorId, ids)),
+    db.select({ personId: personTags.personId, id: tags.id, name: tags.name, category: tags.category }).from(personTags).innerJoin(tags, eq(tags.id, personTags.tagId)).where(inArray(personTags.personId, ids)),
   ]);
   return rows.map((r) => ({
     ...r,
     farms: asContact.filter((f) => f.personId === r.id).map(({ farmId, name }) => ({ id: farmId, name })),
     advisedFarms: asAdvisor.filter((f) => f.personId === r.id).map(({ farmId, name }) => ({ id: farmId, name })),
+    tags: tagRows.filter((t) => t.personId === r.id).map(({ id, name, category }) => ({ id, name, category })),
   }));
 }
 
@@ -51,6 +64,7 @@ export async function getPerson(id: number) {
   const person = await db.query.persons.findFirst({
     where: eq(persons.id, id),
     with: {
+      tags: { with: { tag: true } },
       farms: { with: { farm: true } },
       advisedFarms: { with: { farm: true } },
       structures: { with: { structure: true } },
@@ -65,6 +79,15 @@ export const personCreateSchema = personInput.omit({ id: true }).extend({
   isAdvisor: z.boolean().default(false),
   jobTitle: z.string().optional(),
   notes: z.string().optional(),
+  /** Localisation (ville, code postal, département, point GPS via geocode_address) */
+  city: z.string().optional(),
+  postalCode: z.string().optional(),
+  department: farmCreateSchema.shape.department,
+  lat: z.number().optional(),
+  lng: z.number().optional(),
+  reviewNote: z.string().optional(),
+  /** Thématiques : tags existants (ids) ou nouveaux (catégorie + nom), même vocabulaire que les fermes */
+  tags: farmCreateSchema.shape.tags,
   /** Structures existantes (ids) ou à créer (nom + type) */
   structures: z.array(z.union([z.number().int(), z.object({ name: z.string().trim().min(1), type: z.enum(structureTypes).default("autre") })])).default([]),
   projects: z.array(z.union([z.number().int(), z.string().trim().min(1)])).default([]),
@@ -84,8 +107,25 @@ export async function createPerson(input: z.input<typeof personCreateSchema>, ct
   const data = personCreateSchema.parse(input);
   const existing = await findSamePerson(data);
   const id = existing ?? (await upsertPerson(db, data, ctx.authorId));
-  const extra = { ...(data.isAdvisor ? { isAdvisor: true } : {}), ...(data.jobTitle ? { jobTitle: data.jobTitle } : {}), ...(data.notes ? { notes: data.notes } : {}) };
+  // Complète la fiche (sans écraser l'existant par du vide)
+  const location = data.postalCode ? { department: departmentFromPostalCode(data.postalCode) ?? data.department } : data.department ? { department: data.department } : {};
+  const extra = Object.fromEntries(
+    Object.entries({
+      isAdvisor: data.isAdvisor || undefined,
+      jobTitle: data.jobTitle,
+      notes: data.notes,
+      city: data.city,
+      postalCode: data.postalCode,
+      lat: data.lat,
+      lng: data.lng,
+      reviewNote: data.reviewNote,
+      ...location,
+    }).filter(([, v]) => v !== undefined && v !== ""),
+  );
   if (Object.keys(extra).length) await db.update(persons).set(extra).where(eq(persons.id, id));
+  for (const t of data.tags) {
+    await db.insert(personTags).values({ personId: id, tagId: await upsertTag(t) }).onDuplicateKeyUpdate({ set: { personId: id } });
+  }
   for (const s of data.structures) {
     await db.insert(personStructures).values({ personId: id, structureId: await findOrCreateStructure(s) }).onDuplicateKeyUpdate({ set: { personId: id } });
   }
@@ -109,21 +149,45 @@ export const personUpdateSchema = z.object({
   status: z.enum(["active", "do_not_contact"]).optional(),
   statusReason: z.string().optional(),
   hubspotOptIn: z.boolean().optional(),
+  city: z.string().optional(),
+  postalCode: z.string().optional(),
+  department: farmCreateSchema.shape.department,
+  lat: z.number().optional(),
+  lng: z.number().optional(),
+  /** Motif de vérification ; chaîne vide pour indiquer que la fiche est vérifiée */
+  reviewNote: z.string().optional(),
+  addTags: farmCreateSchema.shape.tags.optional(),
+  removeTagIds: z.array(z.number().int()).optional(),
 });
 
 export async function updatePerson(id: number, input: z.input<typeof personUpdateSchema>, ctx: Ctx & { note?: string }) {
-  const data = personUpdateSchema.parse(input);
+  const { addTags, removeTagIds, ...data } = personUpdateSchema.parse(input);
   const values = {
     ...data,
+    ...(data.postalCode !== undefined ? { department: departmentFromPostalCode(data.postalCode) ?? data.department } : {}),
+    ...(data.reviewNote !== undefined ? { reviewNote: data.reviewNote || null } : {}),
     ...(data.phone !== undefined ? { phone: normalizePhone(data.phone) } : {}),
     ...(data.email !== undefined ? { email: normalizeEmail(data.email) } : {}),
   };
   const [before] = await db.select().from(persons).where(eq(persons.id, id));
   if (!before) throw new Error(`Personne #${id} introuvable`);
   const changes = diff(before, values);
-  if (Object.keys(changes).length) {
-    await db.update(persons).set(values).where(eq(persons.id, id));
-    await recordEvent({ subjects: [{ type: "person", id }], kind: changes.status ? "status_changed" : "updated", text: ctx.note ?? null, data: { changes }, ...ctx });
+  if (Object.keys(changes).length) await db.update(persons).set(values).where(eq(persons.id, id));
+  const addedTagIds: number[] = [];
+  for (const t of addTags ?? []) {
+    const tagId = await upsertTag(t);
+    addedTagIds.push(tagId);
+    await db.insert(personTags).values({ personId: id, tagId }).onDuplicateKeyUpdate({ set: { personId: id } });
+  }
+  if (removeTagIds?.length) await db.delete(personTags).where(and(eq(personTags.personId, id), inArray(personTags.tagId, removeTagIds)));
+  if (Object.keys(changes).length || addedTagIds.length || removeTagIds?.length) {
+    await recordEvent({
+      subjects: [{ type: "person", id }],
+      kind: changes.status ? "status_changed" : "updated",
+      text: ctx.note ?? null,
+      data: { changes, addedTagIds, removedTagIds: removeTagIds ?? [] },
+      ...ctx,
+    });
   }
   return changes;
 }

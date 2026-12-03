@@ -21,7 +21,8 @@ import {
   linkKinds,
 } from "@/db/schema";
 import { diff, listEvents, recordEvent } from "./history";
-import { departmentFromPostalCode, nameKey, normalizeEmail, normalizePhone } from "./normalize";
+import { departmentFromPostalCode, normalizeEmail, normalizePhone } from "./normalize";
+import { isSamePerson } from "./person-rules";
 import { findOrCreateProject } from "./projects";
 
 // ---------------------------------------------------------------------------
@@ -35,6 +36,8 @@ export const farmSearchSchema = z.object({
   structureId: z.coerce.number().int().optional(),
   advisorId: z.coerce.number().int().optional(),
   includeInactive: z.coerce.boolean().default(false),
+  /** Uniquement les fiches marquées « à vérifier » */
+  toReview: z.coerce.boolean().default(false),
   /** Fermes auxquelles il manque une info (page "Ajout d'informations") */
   missing: z.array(z.enum(["address", "gps", "phone", "email", "contact", "description"])).default([]),
   offset: z.coerce.number().int().min(0).default(0),
@@ -55,6 +58,7 @@ function buildWhere(f: z.output<typeof farmSearchSchema>): SQL | undefined {
     conds.push(or(like(farms.name, term), like(farms.city, term), like(farms.description, term), inArray(farms.id, personMatch)));
   }
   if (f.departments.length) conds.push(inArray(farms.department, f.departments));
+  if (f.toReview) conds.push(sql`${farms.reviewNote} is not null`);
   if (f.tagIds.length) {
     // La ferme doit avoir TOUS les tags sélectionnés
     const withAllTags = db
@@ -81,8 +85,9 @@ function buildWhere(f: z.output<typeof farmSearchSchema>): SQL | undefined {
     if (m === "address") conds.push(sql`(${farms.address} is null or ${farms.address} = '')`);
     if (m === "gps") conds.push(sql`${farms.lat} is null`);
     if (m === "description") conds.push(sql`(${farms.description} is null or ${farms.description} = '')`);
-    if (m === "phone") conds.push(sql`${farms.id} not in (${contactsWith(persons.phone)})`);
-    if (m === "email") conds.push(sql`${farms.id} not in (${contactsWith(persons.email)})`);
+    // Téléphone / email manquants : ni sur la ferme, ni sur aucun de ses contacts
+    if (m === "phone") conds.push(sql`${farms.phone} is null and ${farms.id} not in (${contactsWith(persons.phone)})`);
+    if (m === "email") conds.push(sql`${farms.email} is null and ${farms.id} not in (${contactsWith(persons.email)})`);
     if (m === "contact") conds.push(sql`${farms.id} not in (select farm_id from farm_contacts)`);
   }
   return and(...conds);
@@ -101,6 +106,7 @@ export async function searchFarms(input: FarmSearch) {
       lat: farms.lat,
       lng: farms.lng,
       status: farms.status,
+      reviewNote: farms.reviewNote,
     })
     .from(farms)
     .where(where)
@@ -215,6 +221,11 @@ export const farmCreateSchema = z.object({
   sizeHa: z.number().optional(),
   uth: z.number().optional(),
   particularities: z.string().optional(),
+  /** Email / téléphone propres à la ferme (ex. email du GAEC), distincts de ceux des contacts */
+  email: z.string().optional(),
+  phone: z.string().optional(),
+  /** Fiche à vérifier : motif (nom provisoire, adresse approximative, info déduite…) */
+  reviewNote: z.string().optional(),
   /** Code département, si on ne connaît pas l'adresse précise (sinon déduit du code postal) */
   department: z.string().regex(/^(\d{2}|2A|2B|97\d)$/).optional(),
   contacts: z.array(personInput).default([]),
@@ -275,6 +286,9 @@ export async function createFarm(input: FarmCreate, ctx: { authorId: number | nu
       sizeHa: data.sizeHa,
       uth: data.uth,
       particularities: data.particularities,
+      email: normalizeEmail(data.email),
+      phone: normalizePhone(data.phone),
+      reviewNote: data.reviewNote || null,
       sourcePersonId,
       createdBy: ctx.authorId,
     });
@@ -326,18 +340,21 @@ export async function suggestTags(category: (typeof tagCategories)[number], q: s
 }
 
 /**
- * Retrouve une personne déjà en base : même email ou même téléphone, ET même nom de famille
- * (plusieurs associés d'un GAEC partagent souvent le même email ou téléphone).
+ * Retrouve une personne déjà en base : même email ou même téléphone, ET même nom avec un prénom compatible
+ * (plusieurs associés d'un GAEC partagent souvent le même email ou téléphone) — voir person-rules.ts.
  */
-export async function findSamePerson(p: { lastName: string; email?: string | null; phone?: string | null }, q: Executor = db): Promise<number | null> {
+export async function findSamePerson(
+  p: { firstName?: string | null; lastName: string; email?: string | null; phone?: string | null },
+  q: Executor = db,
+): Promise<number | null> {
   const email = normalizeEmail(p.email);
   const phone = normalizePhone(p.phone);
   if (!email && !phone) return null;
   const candidates = await q
-    .select({ id: persons.id, lastName: persons.lastName })
+    .select({ id: persons.id, firstName: persons.firstName, lastName: persons.lastName })
     .from(persons)
     .where(or(email ? eq(persons.email, email) : undefined, phone ? eq(persons.phone, phone) : undefined));
-  return candidates.find((c) => nameKey(c.lastName) === nameKey(p.lastName))?.id ?? null;
+  return candidates.find((c) => isSamePerson(c, p))?.id ?? null;
 }
 
 export { projects, structures };
@@ -347,11 +364,13 @@ export { projects, structures };
 // ---------------------------------------------------------------------------
 
 export const farmUpdateSchema = farmCreateSchema
-  .pick({ name: true, description: true, address: true, postalCode: true, city: true, inseeCode: true, department: true, lat: true, lng: true, sizeHa: true, uth: true, particularities: true })
+  .pick({ name: true, description: true, address: true, postalCode: true, city: true, inseeCode: true, department: true, lat: true, lng: true, sizeHa: true, uth: true, particularities: true, email: true, phone: true })
   .partial()
   .extend({
     status: z.enum(["active", "do_not_contact"]).optional(),
     statusReason: z.string().optional(),
+    /** Motif de vérification ; chaîne vide pour indiquer que la fiche est vérifiée */
+    reviewNote: z.string().optional(),
     addTags: farmCreateSchema.shape.tags.optional(),
     removeTagIds: z.array(z.number().int()).optional(),
     addLinks: farmCreateSchema.shape.links.optional(),
@@ -364,7 +383,13 @@ export async function updateFarm(id: number, input: FarmUpdate, ctx: { authorId:
   return db.transaction(async (tx) => {
     const [before] = await tx.select().from(farms).where(eq(farms.id, id));
     if (!before) throw new Error(`Ferme #${id} introuvable`);
-    const values = { ...fields, ...(fields.postalCode !== undefined ? { department: departmentFromPostalCode(fields.postalCode) ?? fields.department } : {}) };
+    const values = {
+      ...fields,
+      ...(fields.postalCode !== undefined ? { department: departmentFromPostalCode(fields.postalCode) ?? fields.department } : {}),
+      ...(fields.email !== undefined ? { email: normalizeEmail(fields.email) } : {}),
+      ...(fields.phone !== undefined ? { phone: normalizePhone(fields.phone) } : {}),
+      ...(fields.reviewNote !== undefined ? { reviewNote: fields.reviewNote || null } : {}),
+    };
     const changes = diff(before, values);
     if (Object.keys(changes).length) await tx.update(farms).set(values).where(eq(farms.id, id));
     const addedTagIds: number[] = [];

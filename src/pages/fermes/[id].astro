@@ -20,12 +20,20 @@ const fmtDate = (d: Date) => d.toLocaleDateString("fr-FR", { day: "numeric", mon
     {farm.name}
     {farm.status !== "active" && <span class="badge-danger"> · ne plus solliciter{farm.statusReason && ` (${farm.statusReason})`}</span>}
   </h1>
+  {farm.reviewNote && <p class="review">À vérifier : {farm.reviewNote}</p>}
   <p>{farm.description ?? <span class="muted">Pas de description</span>}</p>
 
   <div style="display: grid; grid-template-columns: 2fr 1fr; gap: 1.5rem;">
     <div style="display: grid; gap: 1rem; align-content: start;">
       <section class="card">
         <h3>Contacts</h3>
+        {(farm.phone || farm.email) && (
+          <p>
+            Ferme :
+            {farm.phone && <> <a href={`tel:${farm.phone}`}>{formatPhone(farm.phone)}</a></>}
+            {farm.email && <> · <a href={`mailto:${farm.email}`}>{farm.email}</a></>}
+          </p>
+        )}
         {farm.contacts.length === 0 && <p class="muted">Aucun contact direct{farm.sourcePerson && ` — passer par ${farm.sourcePerson.firstName ?? ""} ${farm.sourcePerson.lastName}`}</p>}
         <ul>
           {farm.contacts.map(({ person: p }) => (

@@ -9,6 +9,7 @@ type FarmItem = {
   lat: number | null;
   lng: number | null;
   status: string;
+  reviewNote: string | null;
   contacts: string[];
   ateliers: string[];
 };
@@ -131,7 +132,7 @@ export default function FarmSearch() {
             <tbody>
               {items.map((f) => (
                 <tr key={f.id}>
-                  <td><a href={`/fermes/${f.id}`}>{f.name}</a>{f.status !== "active" && <span className="badge-danger"> · ne plus solliciter</span>}</td>
+                  <td><a href={`/fermes/${f.id}`}>{f.name}</a>{f.status !== "active" && <span className="badge-danger"> · ne plus solliciter</span>}{f.reviewNote && <span className="badge-review" title={f.reviewNote}> · à vérifier</span>}</td>
                   <td>{f.contacts.join(", ")}</td>
                   <td>{f.department}</td>
                   <td>{f.ateliers.map((a) => <span key={a} className="tag">{a}</span>)}</td>

@@ -65,7 +65,7 @@ Sous WSL avec le certificat mkcert, Claude Code doit faire confiance à l'autori
 
 Outils exposés :
 
-- Fermes : `search_farms`, `get_farm`, `create_farm`, `update_farm`
+- Fermes : `search_farms`, `get_farm`, `create_farm`, `update_farm`, `import_farms` (import groupé avec simulation et détection de doublons)
 - Personnes (agriculteurs, conseillers) : `search_persons`, `get_person`, `create_person`, `update_person`, `link_person_to_farm`
 - Projets : `list_projects`, `add_to_project`
 - Divers : `list_tags`, `geocode_address`, `add_history_event`

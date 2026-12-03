@@ -20,22 +20,39 @@ import {
 import { recordEvent } from "./history";
 import { candidatePairs, type FarmFingerprint } from "./dedup-rules";
 
-export async function findDuplicateFarms() {
+/** Empreintes (nom, GPS, téléphones et emails de la ferme et de ses contacts) de toutes les fermes actives */
+export async function loadFarmFingerprints(): Promise<FarmFingerprint[]> {
   const rows = await db
-    .select({ id: farms.id, name: farms.name, lat: farms.lat, lng: farms.lng, phone: persons.phone, email: persons.email })
+    .select({
+      id: farms.id,
+      name: farms.name,
+      lat: farms.lat,
+      lng: farms.lng,
+      farmPhone: farms.phone,
+      farmEmail: farms.email,
+      phone: persons.phone,
+      email: persons.email,
+    })
     .from(farms)
     .leftJoin(farmContacts, eq(farmContacts.farmId, farms.id))
     .leftJoin(persons, eq(persons.id, farmContacts.personId))
     .where(isNull(farms.mergedIntoId));
   const byId = new Map<number, FarmFingerprint>();
+  const add = (list: string[], v: string | null) => v && !list.includes(v) && list.push(v);
   for (const r of rows) {
     const fp = byId.get(r.id) ?? { id: r.id, name: r.name, lat: r.lat, lng: r.lng, phones: [], emails: [] };
-    if (r.phone && !fp.phones.includes(r.phone)) fp.phones.push(r.phone);
-    if (r.email && !fp.emails.includes(r.email)) fp.emails.push(r.email);
+    add(fp.phones, r.farmPhone);
+    add(fp.phones, r.phone);
+    add(fp.emails, r.farmEmail);
+    add(fp.emails, r.email);
     byId.set(r.id, fp);
   }
+  return [...byId.values()];
+}
+
+export async function findDuplicateFarms() {
   const dismissed = new Set((await db.select().from(farmDuplicateDismissals)).map((d) => `${d.farmIdA}-${d.farmIdB}`));
-  return candidatePairs([...byId.values()]).filter((p) => !dismissed.has(`${p.a.id}-${p.b.id}`));
+  return candidatePairs(await loadFarmFingerprints()).filter((p) => !dismissed.has(`${p.a.id}-${p.b.id}`));
 }
 
 /** Mémorise que deux fermes sont distinctes : la paire ne sera plus proposée. */
@@ -44,7 +61,7 @@ export async function dismissDuplicate(idA: number, idB: number, userId: number 
   await db.insert(farmDuplicateDismissals).values({ farmIdA: a, farmIdB: b, decidedBy: userId }).onDuplicateKeyUpdate({ set: { decidedBy: userId } });
 }
 
-const MERGEABLE_FIELDS = ["name", "description", "address", "postalCode", "city", "department", "inseeCode", "lat", "lng", "sizeHa", "uth", "particularities", "sourcePersonId", "status", "statusReason"] as const satisfies readonly (keyof Farm)[];
+const MERGEABLE_FIELDS = ["name", "description", "address", "postalCode", "city", "department", "inseeCode", "lat", "lng", "sizeHa", "uth", "particularities", "email", "phone", "reviewNote", "sourcePersonId", "status", "statusReason"] as const satisfies readonly (keyof Farm)[];
 export type MergeChoices = Partial<Record<(typeof MERGEABLE_FIELDS)[number], "keep" | "other">>;
 
 /**

@@ -17,6 +17,7 @@ import { recordEvent } from "./history";
 import { historyKinds, historySubjectTypes } from "@/db/schema";
 import { createPerson, getPerson, linkPersonToFarm, personCreateSchema, personUpdateSchema, searchPersons, updatePerson } from "./persons";
 import { findOrCreateProject, searchProjects } from "./projects";
+import { importFarms, importSchema } from "./import";
 import { projectFarms, projectPersons } from "@/db/schema";
 
 /** Consignes envoyées à tout client MCP à la connexion */
@@ -31,10 +32,18 @@ Règles :
   En cas de doute sur un doublon, demander à l'utilisateur plutôt que créer.
 - Réutiliser le vocabulaire existant : list_tags avant de créer un nouveau tag ; ne créer un tag que s'il n'existe pas d'équivalent.
 - Toujours remplir sourceNote (d'où vient l'information : fichier, mail, réunion, personne) et occurredAt si la date est connue.
-- Géocoder les adresses (geocode_address) ; si seul le département est connu, renseigner department sans lat/lng.
-  Ne pas inventer de précision : une commune seule donne un point au centre de la commune, l'indiquer dans la description.
+- Géocoder les adresses (geocode_address) et regarder "reliable", "precision" et "warning" de chaque résultat :
+  si reliable est false, ne pas utiliser le point ; si precision vaut "commune", le point est approximatif.
+  Si seul le département est connu, renseigner department sans lat/lng.
 - Ne jamais inventer de données (téléphone, email, nom de ferme) : laisser vide ce qui est inconnu.
-- Pour un import de plusieurs fiches, présenter d'abord le plan (créations, mises à jour, doublons possibles) et attendre la validation.
+- Toute information supposée, déduite ou approximative (nom de ferme provisoire, nom déduit d'un email, point au centre
+  de la commune, lien supposé, orthographe incertaine) va dans reviewNote, qui marque la fiche « à vérifier ».
+  La description reste réservée à la présentation de la ferme.
+- Coordonnées propres à la ferme (email ou téléphone du GAEC/de l'EARL) : champs email/phone de la ferme ; celles d'une
+  personne : sur le contact. Plusieurs associés peuvent partager un email : ne le mettre que sur la ferme dans ce cas.
+- Pour les conseillers, renseigner la localisation (city, department, lat/lng) et les thématiques (tags) dans create_person.
+- Pour importer plusieurs fermes (fichier, liste), utiliser import_farms : d'abord en dryRun (défaut) pour présenter
+  le plan et les doublons possibles à l'utilisateur, puis avec dryRun: false après validation.
 - Une ferme ou personne au statut do_not_contact ne doit pas être proposée pour une sollicitation.`;
 
 const json = (value: unknown) => ({ content: [{ type: "text" as const, text: JSON.stringify(value, null, 2) }] });
@@ -67,6 +76,7 @@ export function buildMcpServer(user: User) {
         tagIds: z.array(z.number().int()).optional().describe("La ferme doit avoir tous ces tags (voir list_tags)"),
         departments: z.array(z.string()).optional().describe('Codes département, ex. ["35", "2A"]'),
         missing: z.array(z.enum(["address", "gps", "phone", "email", "contact", "description"])).optional(),
+        toReview: z.boolean().optional().describe("Uniquement les fiches marquées à vérifier (reviewNote)"),
         includeInactive: z.boolean().optional(),
         offset: z.number().int().optional(),
         limit: z.number().int().max(200).optional(),
@@ -94,7 +104,12 @@ export function buildMcpServer(user: User) {
 
   server.registerTool(
     "geocode_address",
-    { description: "Géocode une adresse française (renvoie adresse normalisée, code postal, commune, lat/lng).", inputSchema: { query: z.string() }, annotations: { readOnlyHint: true } },
+    {
+      description:
+        "Géocode une adresse française. Chaque résultat donne l'adresse normalisée, le code postal, la commune, lat/lng, la précision (adresse, rue, lieu-dit, commune) et reliable/warning : un résultat non fiable ne doit pas être utilisé tel quel.",
+      inputSchema: { query: z.string() },
+      annotations: { readOnlyHint: true },
+    },
     async ({ query }) => json(await geocode(query)),
   );
 
@@ -140,7 +155,14 @@ export function buildMcpServer(user: User) {
     {
       description:
         "Cherche des personnes (agriculteurs et conseillers) par nom, prénom, email ou téléphone. Renvoie aussi leurs fermes (contact) et fermes suivies (conseiller).",
-      inputSchema: { q: z.string().optional(), isAdvisor: z.boolean().optional().describe("true : conseillers uniquement"), limit: z.number().int().max(200).optional() },
+      inputSchema: {
+        q: z.string().optional(),
+        isAdvisor: z.boolean().optional().describe("true : conseillers uniquement"),
+        tagIds: z.array(z.number().int()).optional().describe("La personne doit avoir tous ces tags (thématiques, voir list_tags)"),
+        departments: z.array(z.string()).optional(),
+        toReview: z.boolean().optional().describe("Uniquement les fiches marquées à vérifier"),
+        limit: z.number().int().max(200).optional(),
+      },
       annotations: { readOnlyHint: true },
     },
     async (args) => json(await searchPersons(args)),
@@ -208,6 +230,16 @@ export function buildMcpServer(user: User) {
       for (const personId of personIds) await db.insert(projectPersons).values({ projectId, personId }).onDuplicateKeyUpdate({ set: { personId } });
       return json({ projectId });
     },
+  );
+
+  server.registerTool(
+    "import_farms",
+    {
+      description:
+        "Import groupé de fermes (jusqu'à 500). Pour chaque fiche : recherche de doublons en base et dans le lot (téléphone, email, nom, GPS), contacts déjà connus, puis création. dryRun (défaut true) n'écrit rien et renvoie le plan à présenter à l'utilisateur ; relancer avec dryRun: false après validation. Les fiches ressemblant à une ferme existante sont ignorées sauf onDuplicate: \"create\" ; pour compléter une ferme existante, utiliser update_farm.",
+      inputSchema: importSchema.shape,
+    },
+    async (args) => json(await importFarms(args, ctx)),
   );
 
   return server;

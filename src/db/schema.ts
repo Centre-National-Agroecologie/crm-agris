@@ -102,6 +102,11 @@ export const farms = mysqlTable(
     /** Unités de travail humain */
     uth: decimal("uth", { precision: 5, scale: 2, mode: "number" }),
     particularities: text("particularities"),
+    /** Coordonnées propres à la ferme (ex. email du GAEC), distinctes de celles des contacts */
+    email: varchar("email", { length: 255 }),
+    phone: varchar("phone", { length: 32 }),
+    /** Fiche à vérifier : motif (nom provisoire, adresse approximative…) ; null = rien à vérifier */
+    reviewNote: varchar("review_note", { length: 500 }),
     /** Personne grâce à qui on a eu cette fiche */
     sourcePersonId: fk("source_person_id").references((): AnyMySqlColumn => persons.id, { onDelete: "set null" }),
     status: mysqlEnum("status", contactStatus).notNull().default("active"),
@@ -116,6 +121,8 @@ export const farms = mysqlTable(
     index("farms_name_idx").on(t.name),
     index("farms_department_idx").on(t.department),
     index("farms_status_idx").on(t.status),
+    index("farms_phone_idx").on(t.phone),
+    index("farms_email_idx").on(t.email),
   ],
 );
 
@@ -150,6 +157,13 @@ export const persons = mysqlTable(
     jobTitle: varchar("job_title", { length: 255 }),
     notes: text("notes"),
     isAdvisor: boolean("is_advisor").notNull().default(false),
+    /** Localisation de la personne (utile pour les conseillers sans ferme : carte des conseillers) */
+    city: varchar("city", { length: 255 }),
+    postalCode: varchar("postal_code", { length: 10 }),
+    department: varchar("department", { length: 3 }),
+    lat: decimal("lat", { precision: 9, scale: 6, mode: "number" }),
+    lng: decimal("lng", { precision: 9, scale: 6, mode: "number" }),
+    reviewNote: varchar("review_note", { length: 500 }),
     status: mysqlEnum("status", contactStatus).notNull().default("active"),
     statusReason: varchar("status_reason", { length: 500 }),
     /** Accord pour que ce contact soit synchronisé dans HubSpot (et donc la newsletter) */
@@ -281,6 +295,16 @@ export const farmTags = mysqlTable(
   (t) => [primaryKey({ columns: [t.farmId, t.tagId] }), index("farm_tags_tag_idx").on(t.tagId)],
 );
 
+/** Thématiques d'une personne (ex. conseiller spécialiste ABC, céréales) — même vocabulaire que les fermes */
+export const personTags = mysqlTable(
+  "person_tags",
+  {
+    personId: fk("person_id").notNull().references(() => persons.id, { onDelete: "cascade" }),
+    tagId: fk("tag_id").notNull().references(() => tags.id, { onDelete: "cascade" }),
+  },
+  (t) => [primaryKey({ columns: [t.personId, t.tagId] }), index("person_tags_tag_idx").on(t.tagId)],
+);
+
 // ---------------------------------------------------------------------------
 // Projets
 // ---------------------------------------------------------------------------
@@ -396,6 +420,7 @@ export const farmsRelations = relations(farms, ({ many, one }) => ({
 }));
 
 export const personsRelations = relations(persons, ({ many }) => ({
+  tags: many(personTags),
   farms: many(farmContacts),
   advisedFarms: many(advisorFarms),
   structures: many(personStructures),
@@ -427,7 +452,12 @@ export const farmStructuresRelations = relations(farmStructures, ({ one }) => ({
   structure: one(structures, { fields: [farmStructures.structureId], references: [structures.id] }),
 }));
 
-export const tagsRelations = relations(tags, ({ many }) => ({ farms: many(farmTags) }));
+export const tagsRelations = relations(tags, ({ many }) => ({ farms: many(farmTags), persons: many(personTags) }));
+
+export const personTagsRelations = relations(personTags, ({ one }) => ({
+  person: one(persons, { fields: [personTags.personId], references: [persons.id] }),
+  tag: one(tags, { fields: [personTags.tagId], references: [tags.id] }),
+}));
 
 export const farmTagsRelations = relations(farmTags, ({ one }) => ({
   farm: one(farms, { fields: [farmTags.farmId], references: [farms.id] }),
