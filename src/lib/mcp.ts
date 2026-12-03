@@ -19,10 +19,10 @@ import { createPerson, getPerson, linkPersonToFarm, personCreateSchema, personUp
 import { searchAdvisors } from "./advisors";
 import { createStructure, getStructure, searchStructures, structureCreateSchema, structureUpdateSchema, updateStructure } from "./structures";
 import { structureTypes } from "@/db/schema";
-import { findOrCreateProject, searchProjects } from "./projects";
+import { createProject, getProject, projectUpdateSchema, searchProjects, updateProject } from "./projects";
+import { globalSearch } from "./search";
 import { importFarms, importSchema } from "./import";
 import { dismissDuplicate, listDuplicateCandidates, MERGEABLE_FIELDS, mergeFarms } from "./dedup";
-import { projectFarms, projectPersons } from "@/db/schema";
 
 /** Consignes envoyées à tout client MCP à la connexion */
 const INSTRUCTIONS = `CRM des agriculteurs, conseillers et structures du Centre National d'Agroécologie.
@@ -328,26 +328,56 @@ export function buildMcpServer(user: User) {
 
   server.registerTool(
     "list_projects",
-    { description: "Liste les projets (filtre facultatif sur le nom).", inputSchema: { q: z.string().optional() }, annotations: { readOnlyHint: true } },
-    async ({ q }) => json(await searchProjects(q)),
+    {
+      description: "Liste les projets (filtre facultatif sur le nom ou la description), avec le nombre de fermes et de personnes.",
+      inputSchema: { q: z.string().optional() },
+      annotations: { readOnlyHint: true },
+    },
+    async ({ q }) => json(await searchProjects(q, 200)),
+  );
+
+  server.registerTool(
+    "get_project",
+    { description: "Fiche d'un projet : fermes et personnes participantes, historique.", inputSchema: { id: z.number().int() }, annotations: { readOnlyHint: true } },
+    async ({ id }) => json((await getProject(id)) ?? { error: `Projet #${id} introuvable` }),
   );
 
   server.registerTool(
     "add_to_project",
     {
-      description: "Rattache des fermes et/ou des personnes à un projet (id ou nom ; créé s'il n'existe pas).",
+      description: "Rattache des fermes et/ou des personnes à un projet (id ou nom ; créé s'il n'existe pas). Tracé dans l'historique du projet et des fiches.",
       inputSchema: {
         project: z.union([z.number().int(), z.string().min(1)]),
         farmIds: z.array(z.number().int()).default([]),
         personIds: z.array(z.number().int()).default([]),
+        note: z.string().optional(),
       },
     },
-    async ({ project, farmIds, personIds }) => {
-      const projectId = await findOrCreateProject(project);
-      for (const farmId of farmIds) await db.insert(projectFarms).values({ projectId, farmId }).onDuplicateKeyUpdate({ set: { farmId } });
-      for (const personId of personIds) await db.insert(projectPersons).values({ projectId, personId }).onDuplicateKeyUpdate({ set: { personId } });
-      return json({ projectId });
+    async ({ project, farmIds, personIds, note }) => {
+      const projectId = typeof project === "number" ? project : (await createProject({ name: project }, { ...ctx, note })).id;
+      await updateProject(projectId, { addFarmIds: farmIds, addPersonIds: personIds }, { ...ctx, note });
+      return json({ projectId, url: `${process.env.APP_URL}/projets/${projectId}` });
     },
+  );
+
+  server.registerTool(
+    "update_project",
+    {
+      description:
+        "Modifie un projet (nom, description, dates AAAA-MM-JJ ; chaîne vide = effacer) et ajoute/retire des fermes et des personnes. Tracé dans l'historique.",
+      inputSchema: { id: z.number().int(), note: z.string().optional(), ...projectUpdateSchema.shape },
+    },
+    async ({ id, note, ...fields }) => json(await updateProject(id, fields, { ...ctx, note })),
+  );
+
+  server.registerTool(
+    "search_all",
+    {
+      description: "Recherche rapide partout (fermes, personnes, structures, projets) par nom, email, téléphone, commune. Pratique pour retrouver une fiche quand on ne sait pas de quel type elle est.",
+      inputSchema: { q: z.string().min(2), limit: z.number().int().max(50).optional() },
+      annotations: { readOnlyHint: true },
+    },
+    async ({ q, limit }) => json(await globalSearch(q, limit ?? 10)),
   );
 
   server.registerTool(

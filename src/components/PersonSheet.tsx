@@ -197,7 +197,7 @@ export default function PersonSheet({ initial }: { initial: Person }) {
             <h3>Projets</h3>
             <div>
               {person.projects.map(({ project: p }) => (
-                <Chip key={p.id} onRemove={() => patch({ removeProjectIds: [p.id] })}>
+                <Chip key={p.id} href={`/projets/${p.id}`} onRemove={() => patch({ removeProjectIds: [p.id] })}>
                   {p.name}
                 </Chip>
               ))}

@@ -1,0 +1,28 @@
+---
+import Layout from "@/layouts/Layout.astro";
+import { toHits } from "@/components/GlobalSearch";
+import { globalSearch } from "@/lib/search";
+
+const q = Astro.url.searchParams.get("q") ?? "";
+const hits = toHits(await globalSearch(q, 50));
+const groups = Object.entries(Object.groupBy(hits, (h) => h.group));
+---
+<Layout title={`Recherche « ${q} »`}>
+  <h1>Recherche « {q} »</h1>
+  <form action="/recherche" class="inline-form">
+    <input type="search" name="q" value={q} autofocus />
+    <button type="submit">Rechercher</button>
+  </form>
+  {q.trim().length < 2 && <p class="muted">Taper au moins deux caractères.</p>}
+  {q.trim().length >= 2 && hits.length === 0 && <p class="muted">Aucun résultat.</p>}
+  {groups.map(([group, list]) => (
+    <section class="card" style="margin-top: 1rem">
+      <h3>{group} ({list!.length}{list!.length === 50 ? "+" : ""})</h3>
+      <ul>
+        {list!.map((h) => (
+          <li><a href={h.href}>{h.label}</a>{h.detail && <span class="muted"> — {h.detail}</span>}</li>
+        ))}
+      </ul>
+    </section>
+  ))}
+</Layout>

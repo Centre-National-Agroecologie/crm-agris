@@ -1,8 +1,8 @@
 ---
 import Layout from "@/layouts/Layout.astro";
-import FarmSearch from "@/components/FarmSearch";
+import FarmSearch, { filtersFromParams } from "@/components/FarmSearch";
 ---
 <Layout title="Fermes">
   <h1>Fermes</h1>
-  <FarmSearch client:load />
+  <FarmSearch client:load initial={filtersFromParams(Astro.url.searchParams)} />
 </Layout>

@@ -135,6 +135,16 @@ export async function searchAdvisors(input: AdvisorSearch) {
   return { items, total: Number(total), nextOffset: f.offset + rows.length < Number(total) ? f.offset + rows.length : null };
 }
 
+/** Points de tous les conseillers localisés correspondant aux critères (pour la carte) */
+export async function advisorPoints(input: AdvisorSearch, max = 5000) {
+  const f = advisorSearchSchema.parse(input);
+  return db
+    .select({ id: persons.id, firstName: persons.firstName, lastName: persons.lastName, lat: persons.lat, lng: persons.lng })
+    .from(persons)
+    .where(and(buildWhere(f), sql`${persons.lat} is not null and ${persons.lng} is not null`))
+    .limit(max);
+}
+
 /** Facettes : thématiques, structures et départements des conseillers correspondant aux critères */
 export async function advisorFacets(input: AdvisorSearch) {
   const f = advisorSearchSchema.parse(input);

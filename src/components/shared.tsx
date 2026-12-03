@@ -70,7 +70,7 @@ export function HistoryPanel({
   history,
   run,
 }: {
-  subjectType: "farm" | "person" | "structure";
+  subjectType: "farm" | "person" | "structure" | "project";
   subjectId: number;
   history: HistoryItem[];
   run: (action: () => Promise<unknown>) => Promise<unknown>;

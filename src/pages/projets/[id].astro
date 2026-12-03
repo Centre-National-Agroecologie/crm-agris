@@ -1,0 +1,12 @@
+---
+import Layout from "@/layouts/Layout.astro";
+import ProjectSheet from "@/components/ProjectSheet";
+import { getProject } from "@/lib/projects";
+
+const id = Number(Astro.params.id);
+const project = Number.isInteger(id) ? await getProject(id) : null;
+if (!project) return new Response("Projet introuvable", { status: 404 });
+---
+<Layout title={project.name}>
+  <ProjectSheet client:load initial={project} />
+</Layout>

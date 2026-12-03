@@ -48,7 +48,7 @@ export default function AdvisorSearch() {
   const [total, setTotal] = useState(0);
   const [nextOffset, setNextOffset] = useState<number | null>(0);
   const [facets, setFacets] = useState<Facets | null>(null);
-  const [view, setView] = useState<"list" | "map">("list");
+  const [points, setPoints] = useState<{ id: number; firstName: string | null; lastName: string; lat: number; lng: number }[]>([]);
   const [loading, setLoading] = useState(false);
   const [creating, setCreating] = useState<{ firstName: string; lastName: string; email: string; phone: string; structure: string } | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -70,6 +70,7 @@ export default function AdvisorSearch() {
     const t = setTimeout(() => {
       loadPage(0, true);
       searchJson<Facets>(`/api/advisors/facets?${toQuery(filters)}`).then(setFacets);
+      searchJson<typeof points>(`/api/advisors/points?${toQuery(filters)}`).then(setPoints);
     }, 200);
     return () => clearTimeout(t);
   }, [filters, loadPage]);
@@ -108,7 +109,7 @@ export default function AdvisorSearch() {
   }
 
   return (
-    <div style={{ display: "grid", gridTemplateColumns: "280px 1fr", gap: "1.5rem" }}>
+    <div className="search-layout">
       <aside>
         <input type="search" placeholder="Nom, email, structure, commune…" value={filters.q} onChange={(e) => setFilters({ ...filters, q: e.target.value })} />
 
@@ -179,12 +180,6 @@ export default function AdvisorSearch() {
           <strong style={{ flex: 1 }}>
             {total} conseiller{total > 1 ? "s" : ""}
           </strong>
-          <button className={view === "list" ? "" : "secondary"} onClick={() => setView("list")}>
-            Liste
-          </button>
-          <button className={view === "map" ? "" : "secondary"} onClick={() => setView("map")}>
-            Carte
-          </button>
           <button onClick={() => setCreating(creating ? null : { firstName: "", lastName: "", email: "", phone: "", structure: "" })}>+ Nouveau conseiller</button>
         </div>
 
@@ -200,13 +195,7 @@ export default function AdvisorSearch() {
           </form>
         )}
 
-        {view === "map" ? (
-          <>
-            <FarmMap farms={items.map((a) => ({ id: a.id, name: fullName(a), lat: a.lat, lng: a.lng, href: `/personnes/${a.id}`, color: "#1d4f91" }))} />
-            <p className="muted">{items.filter((a) => a.lat == null).length} conseiller(s) sans localisation ne sont pas affichés.</p>
-          </>
-        ) : (
-          <table>
+        <table>
             <thead>
               <tr>
                 <th>Conseiller</th>
@@ -244,10 +233,17 @@ export default function AdvisorSearch() {
               ))}
             </tbody>
           </table>
-        )}
         <div ref={sentinel} style={{ height: 1 }} />
         {loading && <p className="muted">Chargement…</p>}
       </section>
+
+      <div className="search-map">
+        <FarmMap farms={points.map((a) => ({ id: a.id, name: fullName(a), lat: a.lat, lng: a.lng, href: `/personnes/${a.id}`, color: "#1d4f91" }))} height={560} />
+        <p className="muted">
+          {points.length} conseiller{points.length > 1 ? "s" : ""} sur la carte
+          {total > points.length && ` · ${total - points.length} sans localisation`}
+        </p>
+      </div>
     </div>
   );
 }

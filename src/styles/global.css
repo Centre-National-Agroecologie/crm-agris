@@ -73,3 +73,12 @@ table.compare td.pick { cursor: pointer; }
 table.compare td.pick:hover { background: #f1f4f2; }
 table.compare td.chosen { background: var(--green-light); font-weight: 600; }
 section.card + section.card { margin-top: 1rem; }
+/* --- Recherche : facettes | liste | carte permanente --- */
+.search-layout { display: grid; grid-template-columns: 260px minmax(0, 1fr) minmax(320px, 40%); gap: 1.5rem; align-items: start; }
+.search-map { position: sticky; top: 1rem; }
+@media (max-width: 1200px) { .search-layout { grid-template-columns: 240px minmax(0, 1fr); } .search-map { grid-column: 1 / -1; position: static; order: -1; } }
+/* --- Recherche globale (en-tête) --- */
+.global-search { position: relative; width: 22rem; max-width: 40vw; }
+.global-search input { color: var(--text); }
+.global-search .autocomplete-list { color: var(--text); max-height: 70vh; }
+.global-search .autocomplete-list .group { font-size: 0.75rem; text-transform: uppercase; color: var(--muted); margin: -0.1rem 0 0.2rem; }

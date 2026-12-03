@@ -70,7 +70,8 @@ Outils exposés :
 - Personnes (agriculteurs, conseillers) : `search_persons`, `get_person`, `create_person`, `update_person`, `link_person_to_farm`, `unlink_person_from_farm`
 - Conseillers : `search_advisors` (multicritère, y compris sur les fermes suivies)
 - Structures : `list_structures`, `get_structure`, `create_structure`, `update_structure` (rattacher personnes et fermes)
-- Projets : `list_projects`, `add_to_project`
+- Projets : `list_projects`, `get_project`, `add_to_project`, `update_project`
+- Recherche globale : `search_all` (fermes, personnes, structures, projets)
 - Divers : `list_tags`, `geocode_address`, `add_history_event`
 
 Le serveur envoie des consignes à Claude à la connexion (`INSTRUCTIONS` dans `src/lib/mcp.ts`) : chercher avant de créer,
@@ -103,6 +104,8 @@ src/
     advisors.ts       Recherche multicritère des conseillers
     structures.ts     Structures et leurs rattachements
     complete.ts       Page « À compléter » : liste et enregistrement groupé
+    projects.ts       Projets et leurs participants
+    search.ts         Recherche globale
     history.ts        Historique des interactions (automatique + manuel)
     dedup*.ts         Détection de doublons, refus mémorisés, fusion
     auth.ts           Google Workspace + sessions
@@ -121,7 +124,7 @@ Fait dans l'initialisation :
 
 - [x] Modèle de données complet (fermes, personnes agri/conseillers, structures, tags, projets, historique, doublons, HubSpot)
 - [x] Connexion Google Workspace, sessions
-- [x] Recherche fermes : facettes avec compteurs, scroll infini, carte, export Excel
+- [x] Recherche fermes : facettes avec compteurs (dont projets), scroll infini, carte permanente de tous les résultats, filtres dans l'URL, export Excel
 - [x] Création rapide de ferme (contacts multiples, adresse géocodée, contact source créé à la volée, tags autocomplétés)
 - [x] Fiche ferme modifiable sur place (champs, contacts, conseillers, structures, tags, liens, projets, statut, « à vérifier »), historique
 - [x] Conseillers : recherche multicritère (thématiques, structures, départements, « suit des fermes ayant… ») en liste ou carte, avec nombre de fermes suivies et dernière interaction
@@ -130,15 +133,12 @@ Fait dans l'initialisation :
 - [x] Serveur MCP + jetons d'API (fermes, personnes, conseillers, structures, projets, historique)
 - [x] Dédoublonnage : paires candidates (téléphone, email, nom, GPS), choix champ par champ, fusion de l'historique et des liens, refus mémorisé
 - [x] Page « À compléter » : saisie en tableau des infos manquantes (adresse géocodée, téléphone, email, contact, description) et file « à vérifier », un seul bouton Enregistrer (Ctrl+S)
+- [x] Projets : liste, création, fiche (dates, description, fermes et personnes, carte, historique), filtre « projet » dans la recherche
+- [x] Recherche globale dans l'en-tête (raccourci « / ») et page de résultats
 - [x] Docker dev/prod, CI, script de déploiement, tests unitaires
 
 À faire :
 
 - [ ] Synchronisation HubSpot des contacts `hubspot_opt_in`
-- [ ] Cartes : endpoint dédié renvoyant tous les points (aujourd'hui, seulement les fiches chargées dans la liste)
 - [ ] Liste des agriculteurs (personnes non conseillers) : pour l'instant accessibles via les fiches fermes
-- [ ] Projets : CRUD
 - [ ] Tests d'intégration (base MySQL de test)
-- [ ] Fusionner les deux recherches Carte/Liste (afficher la carte en permanence dans la recherche)
-- [ ] Ajouter une entrée par projet
-- [ ] Avoir une recherche de tout (fermes, conseillers, projets, ....)

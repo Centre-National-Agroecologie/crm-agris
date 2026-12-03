@@ -257,7 +257,7 @@ export default function FarmSheet({ initial }: { initial: Farm }) {
             <h4>Projets</h4>
             <div>
               {farm.projects.map(({ project: p }) => (
-                <Chip key={p.id} onRemove={() => patch({ removeProjectIds: [p.id] })}>
+                <Chip key={p.id} href={`/projets/${p.id}`} onRemove={() => patch({ removeProjectIds: [p.id] })}>
                   {p.name}
                 </Chip>
               ))}

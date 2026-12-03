@@ -1,5 +1,6 @@
 ---
 import "@/styles/global.css";
+import GlobalSearch from "@/components/GlobalSearch";
 interface Props { title: string }
 const { title } = Astro.props;
 const user = Astro.locals.user;
@@ -20,9 +21,11 @@ const user = Astro.locals.user;
           <a href="/fermes/nouvelle">+ Nouvelle ferme</a>
           <a href="/conseillers">Conseillers</a>
           <a href="/structures">Structures</a>
+          <a href="/projets">Projets</a>
           <a href="/completer">À compléter</a>
           <a href="/doublons">Doublons</a>
         </nav>
+        <GlobalSearch client:load />
         <a href="/compte">{user.name}</a>
         <form method="post" action="/auth/logout"><button class="secondary" type="submit">Déconnexion</button></form>
       </header>

@@ -36,6 +36,8 @@ export const farmSearchSchema = z.object({
   departments: z.array(z.string()).default([]),
   structureId: z.coerce.number().int().optional(),
   advisorId: z.coerce.number().int().optional(),
+  /** La ferme participe à l'un de ces projets */
+  projectIds: z.array(z.coerce.number().int()).default([]),
   includeInactive: z.coerce.boolean().default(false),
   /** Uniquement les fiches marquées « à vérifier » */
   toReview: z.coerce.boolean().default(false),
@@ -84,6 +86,9 @@ function buildWhere(f: z.output<typeof farmSearchSchema>): SQL | undefined {
   }
   if (f.structureId) {
     conds.push(inArray(farms.id, db.select({ id: farmStructures.farmId }).from(farmStructures).where(eq(farmStructures.structureId, f.structureId))));
+  }
+  if (f.projectIds.length) {
+    conds.push(inArray(farms.id, db.select({ id: projectFarms.farmId }).from(projectFarms).where(inArray(projectFarms.projectId, f.projectIds))));
   }
   if (f.advisorId) {
     conds.push(inArray(farms.id, db.select({ id: advisorFarms.farmId }).from(advisorFarms).where(eq(advisorFarms.advisorId, f.advisorId))));
@@ -160,12 +165,23 @@ export async function searchFarms(input: FarmSearch) {
   return { items, total: Number(total), nextOffset: f.offset + rows.length < Number(total) ? f.offset + rows.length : null };
 }
 
+/** Tous les points géolocalisés correspondant aux critères (pour la carte, indépendamment de la pagination) */
+export async function farmPoints(input: FarmSearch, max = 5000) {
+  const f = farmSearchSchema.parse(input);
+  const rows = await db
+    .select({ id: farms.id, name: farms.name, lat: farms.lat, lng: farms.lng, status: farms.status })
+    .from(farms)
+    .where(and(buildWhere(f), sql`${farms.lat} is not null and ${farms.lng} is not null`))
+    .limit(max);
+  return rows;
+}
+
 /** Facettes : nombre de fermes par tag et par département, pour les critères courants. */
 export async function farmFacets(input: FarmSearch) {
   const f = farmSearchSchema.parse(input);
   const where = buildWhere(f);
   const matching = db.select({ id: farms.id }).from(farms).where(where);
-  const [tagCounts, deptCounts] = await Promise.all([
+  const [tagCounts, deptCounts, projectCounts] = await Promise.all([
     db
       .select({ id: tags.id, name: tags.name, category: tags.category, count: sql<number>`count(*)` })
       .from(farmTags)
@@ -179,10 +195,18 @@ export async function farmFacets(input: FarmSearch) {
       .where(where)
       .groupBy(farms.department)
       .orderBy(asc(farms.department)),
+    db
+      .select({ id: projects.id, name: projects.name, count: sql<number>`count(*)` })
+      .from(projectFarms)
+      .innerJoin(projects, eq(projects.id, projectFarms.projectId))
+      .where(inArray(projectFarms.farmId, matching))
+      .groupBy(projects.id, projects.name)
+      .orderBy(asc(projects.name)),
   ]);
   return {
     tags: Object.fromEntries(tagCategories.map((c) => [c, tagCounts.filter((t) => t.category === c).map((t) => ({ ...t, count: Number(t.count) }))])),
     departments: deptCounts.map((d) => ({ ...d, count: Number(d.count) })),
+    projects: projectCounts.map((p) => ({ ...p, count: Number(p.count) })),
   };
 }
 
