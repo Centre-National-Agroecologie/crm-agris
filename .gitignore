@@ -155,3 +155,12 @@ vite.config.ts.timestamp-*
 .nx/cache
 .nx/workspace-data
 .nx/migrate-runs
+
+# --- Projet ---
+.env
+.env.*
+!.env.example
+dist/
+.astro/
+docker/traefik/certs/
+backups/

@@ -1,0 +1,33 @@
+# Production (VPS). L'application écoute sur 127.0.0.1:4321, derrière le reverse proxy HTTPS du VPS.
+# Déploiement : scripts/deploy.sh
+name: crm-agris
+
+services:
+  app:
+    image: ${APP_IMAGE:-ghcr.io/centre-national-agroecologie/crm-agris:latest}
+    restart: unless-stopped
+    env_file: .env
+    ports:
+      - "127.0.0.1:4321:4321"
+    depends_on:
+      mysql:
+        condition: service_healthy
+
+  mysql:
+    image: mysql:8.4
+    restart: unless-stopped
+    environment:
+      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD}
+      MYSQL_DATABASE: ${MYSQL_DATABASE}
+      MYSQL_USER: ${MYSQL_USER}
+      MYSQL_PASSWORD: ${MYSQL_PASSWORD}
+    command: ["--character-set-server=utf8mb4", "--collation-server=utf8mb4_0900_ai_ci"]
+    volumes:
+      - mysql-data:/var/lib/mysql
+    healthcheck:
+      test: ["CMD", "mysqladmin", "ping", "-h", "localhost", "-uroot", "-p${MYSQL_ROOT_PASSWORD}"]
+      interval: 5s
+      retries: 20
+
+volumes:
+  mysql-data:

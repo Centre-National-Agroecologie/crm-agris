@@ -1,0 +1,36 @@
+---
+import { and, desc, eq, isNull } from "drizzle-orm";
+import Layout from "@/layouts/Layout.astro";
+import { db } from "@/db";
+import { apiTokens } from "@/db/schema";
+
+const user = Astro.locals.user!;
+const newToken = Astro.cookies.get("new_token")?.value;
+if (newToken) Astro.cookies.delete("new_token", { path: "/compte" });
+const tokens = await db.select().from(apiTokens).where(and(eq(apiTokens.userId, user.id), isNull(apiTokens.revokedAt))).orderBy(desc(apiTokens.createdAt));
+const mcpUrl = `${import.meta.env.SITE ?? Astro.url.origin}/mcp`;
+---
+<Layout title="Mon compte">
+  <h1>{user.name}</h1>
+  <p class="muted">{user.email}</p>
+
+  <section class="card">
+    <h3>Accès Claude (MCP)</h3>
+    <p>Pour connecter Claude à l'outil, créez un jeton puis ajoutez le serveur MCP :</p>
+    <pre>claude mcp add --transport http agris {mcpUrl} --header "Authorization: Bearer &lt;jeton&gt;"</pre>
+    {newToken && <p><strong>Nouveau jeton (copiez-le, il ne sera plus affiché) :</strong><br /><code>{newToken}</code></p>}
+    <form method="post" action="/api/tokens" style="display: flex; gap: 0.5rem; max-width: 500px;">
+      <input name="name" placeholder="Nom du jeton (ex. Claude Code portable)" />
+      <button type="submit">Créer un jeton</button>
+    </form>
+    <table style="margin-top: 1rem;">
+      {tokens.map((t) => (
+        <tr>
+          <td>{t.name}</td>
+          <td class="muted">créé le {t.createdAt.toLocaleDateString("fr-FR")}{t.lastUsedAt && `, utilisé le ${t.lastUsedAt.toLocaleDateString("fr-FR")}`}</td>
+          <td><form method="post" action="/api/tokens"><input type="hidden" name="revoke" value={t.id} /><button class="secondary">Révoquer</button></form></td>
+        </tr>
+      ))}
+    </table>
+  </section>
+</Layout>

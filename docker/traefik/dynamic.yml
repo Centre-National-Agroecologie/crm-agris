@@ -1,0 +1,7 @@
+# Configuration dynamique Traefik : certificat local (mkcert) généré par scripts/dev-certs.sh
+tls:
+  stores:
+    default:
+      defaultCertificate:
+        certFile: /etc/traefik/certs/dev.pem
+        keyFile: /etc/traefik/certs/dev-key.pem

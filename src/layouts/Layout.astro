@@ -1,0 +1,32 @@
+---
+import "@/styles/global.css";
+interface Props { title: string }
+const { title } = Astro.props;
+const user = Astro.locals.user;
+---
+<!doctype html>
+<html lang="fr">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>{title} · CRM Agris</title>
+  </head>
+  <body>
+    {user && (
+      <header class="top">
+        <a class="brand" href="/">CRM Agris</a>
+        <nav>
+          <a href="/fermes">Fermes</a>
+          <a href="/fermes/nouvelle">+ Nouvelle ferme</a>
+          <a href="/conseillers">Conseillers</a>
+          <a href="/structures">Structures</a>
+          <a href="/completer">À compléter</a>
+          <a href="/doublons">Doublons</a>
+        </nav>
+        <a href="/compte">{user.name}</a>
+        <form method="post" action="/auth/logout"><button class="secondary" type="submit">Déconnexion</button></form>
+      </header>
+    )}
+    <main><slot /></main>
+  </body>
+</html>

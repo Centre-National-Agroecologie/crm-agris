@@ -1,0 +1,93 @@
+# Environnement de développement.
+#   https://agris.dev.centre-national-agroecologie.fr   → application (Astro, rechargement à chaud)
+#   https://dbgate.dev.centre-national-agroecologie.fr  → DBGate (administration MySQL)
+#   https://mail.dev.centre-national-agroecologie.fr    → Mailpit (mails capturés)
+# Traefik sert de reverse proxy HTTPS (certificats : scripts/dev-certs.sh), routage par labels Docker.
+#   https://traefik.dev.centre-national-agroecologie.fr → tableau de bord Traefik
+name: crm-agris
+
+services:
+  app:
+    image: oven/bun:1
+    working_dir: /app
+    user: "${UID:-1000}:${GID:-1000}"
+    # --ignore-lock : le verrou .astro/dev.json (PID) survit au conteneur sur le volume monté et bloquerait le redémarrage
+    command: sh -c "bun install && bun run db:migrate && bun run dev --ignore-lock"
+    env_file: .env
+    environment:
+      HOME: /tmp
+    volumes:
+      - .:/app
+    labels:
+      traefik.enable: "true"
+      traefik.http.routers.agris.rule: Host(`agris.dev.centre-national-agroecologie.fr`)
+      traefik.http.services.agris.loadbalancer.server.port: "4321"
+    depends_on:
+      mysql:
+        condition: service_healthy
+
+  mysql:
+    image: mysql:8.4
+    environment:
+      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:-root}
+      MYSQL_DATABASE: ${MYSQL_DATABASE:-agris}
+      MYSQL_USER: ${MYSQL_USER:-agris}
+      MYSQL_PASSWORD: ${MYSQL_PASSWORD:-agris}
+    command: ["--character-set-server=utf8mb4", "--collation-server=utf8mb4_0900_ai_ci"]
+    volumes:
+      - mysql-data:/var/lib/mysql
+    ports:
+      - "127.0.0.1:3306:3306"
+    healthcheck:
+      test: ["CMD", "mysqladmin", "ping", "-h", "localhost", "-uroot", "-p${MYSQL_ROOT_PASSWORD:-root}"]
+      interval: 5s
+      retries: 20
+
+  dbgate:
+    image: dbgate/dbgate
+    environment:
+      CONNECTIONS: mysql
+      LABEL_mysql: MySQL agris
+      SERVER_mysql: mysql
+      USER_mysql: root
+      PASSWORD_mysql: ${MYSQL_ROOT_PASSWORD:-root}
+      PORT_mysql: 3306
+      ENGINE_mysql: mysql@dbgate-plugin-mysql
+    depends_on: [mysql]
+    labels:
+      traefik.enable: "true"
+      traefik.http.routers.dbgate.rule: Host(`dbgate.dev.centre-national-agroecologie.fr`)
+      traefik.http.services.dbgate.loadbalancer.server.port: "3000"
+
+  mailpit:
+    image: axllent/mailpit
+    labels:
+      traefik.enable: "true"
+      traefik.http.routers.mailpit.rule: Host(`mail.dev.centre-national-agroecologie.fr`)
+      traefik.http.services.mailpit.loadbalancer.server.port: "8025"
+
+  traefik:
+    image: traefik:v3
+    command:
+      - --providers.docker=true
+      - --providers.docker.exposedbydefault=false
+      - --providers.file.filename=/etc/traefik/dynamic.yml
+      - --entrypoints.web.address=:80
+      - --entrypoints.web.http.redirections.entrypoint.to=websecure
+      - --entrypoints.websecure.address=:443
+      - --entrypoints.websecure.http.tls=true
+      - --api.dashboard=true
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+      - ./docker/traefik/dynamic.yml:/etc/traefik/dynamic.yml:ro
+      - ./docker/traefik/certs:/etc/traefik/certs:ro
+    labels:
+      traefik.enable: "true"
+      traefik.http.routers.dashboard.rule: Host(`traefik.dev.centre-national-agroecologie.fr`)
+      traefik.http.routers.dashboard.service: api@internal
+
+volumes:
+  mysql-data:

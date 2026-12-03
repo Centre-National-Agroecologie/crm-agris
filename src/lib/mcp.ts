@@ -1,0 +1,214 @@
+/**
+ * Serveur MCP : permet à Claude de lire, chercher, créer et mettre à jour des fiches.
+ * Exposé en HTTP "streamable" (sans état) sur /mcp, authentifié par jeton d'API personnel
+ * (en-tête `Authorization: Bearer <jeton>`, jetons créés depuis la page /compte).
+ *
+ * Ajouter un outil : un `server.registerTool(...)` qui appelle le service métier de src/lib.
+ */
+import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
+import { and, eq, isNull } from "drizzle-orm";
+import { z } from "zod";
+import { db } from "@/db";
+import { apiTokens, tagCategories, users, type User } from "@/db/schema";
+import { sha256 } from "./auth";
+import { createFarm, farmCreateSchema, farmUpdateSchema, getFarm, searchFarms, suggestTags, updateFarm } from "./farms";
+import { geocode } from "./geocode";
+import { recordEvent } from "./history";
+import { historyKinds, historySubjectTypes } from "@/db/schema";
+import { createPerson, getPerson, linkPersonToFarm, personCreateSchema, personUpdateSchema, searchPersons, updatePerson } from "./persons";
+import { findOrCreateProject, searchProjects } from "./projects";
+import { projectFarms, projectPersons } from "@/db/schema";
+
+/** Consignes envoyées à tout client MCP à la connexion */
+const INSTRUCTIONS = `CRM des agriculteurs, conseillers et structures du Centre National d'Agroécologie.
+
+Modèle : une FERME (exploitation) a des CONTACTS (agriculteurs) et des CONSEILLERS en lien. Agriculteurs et conseillers
+sont des PERSONNES (même table ; un conseiller peut être agriculteur). Les ateliers (OTEX), cultures, leviers, matériel,
+élevages et sols sont des TAGS par catégorie. Toute écriture est tracée dans l'historique avec l'utilisateur.
+
+Règles :
+- Avant de créer une ferme ou une personne, chercher si elle existe (search_farms, search_persons par nom, email, téléphone).
+  En cas de doute sur un doublon, demander à l'utilisateur plutôt que créer.
+- Réutiliser le vocabulaire existant : list_tags avant de créer un nouveau tag ; ne créer un tag que s'il n'existe pas d'équivalent.
+- Toujours remplir sourceNote (d'où vient l'information : fichier, mail, réunion, personne) et occurredAt si la date est connue.
+- Géocoder les adresses (geocode_address) ; si seul le département est connu, renseigner department sans lat/lng.
+  Ne pas inventer de précision : une commune seule donne un point au centre de la commune, l'indiquer dans la description.
+- Ne jamais inventer de données (téléphone, email, nom de ferme) : laisser vide ce qui est inconnu.
+- Pour un import de plusieurs fiches, présenter d'abord le plan (créations, mises à jour, doublons possibles) et attendre la validation.
+- Une ferme ou personne au statut do_not_contact ne doit pas être proposée pour une sollicitation.`;
+
+const json = (value: unknown) => ({ content: [{ type: "text" as const, text: JSON.stringify(value, null, 2) }] });
+
+export async function userFromApiToken(authorization: string | null): Promise<User | null> {
+  const token = authorization?.match(/^Bearer\s+(.+)$/i)?.[1];
+  if (!token) return null;
+  const hash = await sha256(token);
+  const [row] = await db
+    .select({ user: users, tokenId: apiTokens.id })
+    .from(apiTokens)
+    .innerJoin(users, eq(users.id, apiTokens.userId))
+    .where(and(eq(apiTokens.tokenHash, hash), isNull(apiTokens.revokedAt)));
+  if (!row) return null;
+  await db.update(apiTokens).set({ lastUsedAt: new Date() }).where(eq(apiTokens.id, row.tokenId));
+  return row.user;
+}
+
+export function buildMcpServer(user: User) {
+  const server = new McpServer({ name: "crm-agris", version: "0.2.0" }, { instructions: INSTRUCTIONS });
+  const ctx = { authorId: user.id, origin: "mcp" };
+
+  server.registerTool(
+    "search_farms",
+    {
+      description:
+        "Recherche multicritère de fermes (texte libre sur nom de ferme, commune, description, nom/email des agriculteurs ; filtres par tags et départements). Renvoie une page de résultats.",
+      inputSchema: {
+        q: z.string().optional(),
+        tagIds: z.array(z.number().int()).optional().describe("La ferme doit avoir tous ces tags (voir list_tags)"),
+        departments: z.array(z.string()).optional().describe('Codes département, ex. ["35", "2A"]'),
+        missing: z.array(z.enum(["address", "gps", "phone", "email", "contact", "description"])).optional(),
+        includeInactive: z.boolean().optional(),
+        offset: z.number().int().optional(),
+        limit: z.number().int().max(200).optional(),
+      },
+      annotations: { readOnlyHint: true },
+    },
+    async (args) => json(await searchFarms(args)),
+  );
+
+  server.registerTool(
+    "get_farm",
+    { description: "Fiche complète d'une ferme : contacts, conseillers, structures, tags, liens, projets, historique.", inputSchema: { id: z.number().int() }, annotations: { readOnlyHint: true } },
+    async ({ id }) => json((await getFarm(id)) ?? { error: `Ferme #${id} introuvable` }),
+  );
+
+  server.registerTool(
+    "list_tags",
+    {
+      description: "Cherche dans les vocabulaires (ateliers/OTEX, cultures, leviers, matériel, élevages, sols) pour obtenir des ids de tags.",
+      inputSchema: { category: z.enum(tagCategories), q: z.string().default("") },
+      annotations: { readOnlyHint: true },
+    },
+    async ({ category, q }) => json(await suggestTags(category, q, 50)),
+  );
+
+  server.registerTool(
+    "geocode_address",
+    { description: "Géocode une adresse française (renvoie adresse normalisée, code postal, commune, lat/lng).", inputSchema: { query: z.string() }, annotations: { readOnlyHint: true } },
+    async ({ query }) => json(await geocode(query)),
+  );
+
+  server.registerTool(
+    "create_farm",
+    {
+      description:
+        "Crée une fiche ferme avec ses contacts. Vérifier d'abord avec search_farms qu'elle n'existe pas. Géocoder l'adresse avec geocode_address pour remplir lat/lng/postalCode/city. Indiquer dans sourceNote d'où vient l'information.",
+      inputSchema: farmCreateSchema.shape,
+    },
+    async (args) => {
+      const id = await createFarm(args, ctx);
+      return json({ id, url: `${process.env.APP_URL}/fermes/${id}` });
+    },
+  );
+
+  server.registerTool(
+    "update_farm",
+    {
+      description: "Met à jour les champs d'une ferme, ajoute/retire des tags. La modification est tracée dans l'historique (note facultative).",
+      inputSchema: { id: z.number().int(), note: z.string().optional(), ...farmUpdateSchema.shape },
+    },
+    async ({ id, note, ...fields }) => json({ changes: await updateFarm(id, fields, { ...ctx, note }) }),
+  );
+
+  server.registerTool(
+    "add_history_event",
+    {
+      description: "Ajoute une interaction (note, appel, email, rencontre, visite) dans l'historique d'une ou plusieurs fiches.",
+      inputSchema: {
+        subjects: z.array(z.object({ type: z.enum(historySubjectTypes), id: z.number().int() })).min(1),
+        kind: z.enum(historyKinds).default("note"),
+        text: z.string(),
+        occurredAt: z.iso.datetime().optional().describe("Date ISO de l'interaction, par défaut maintenant"),
+      },
+    },
+    async ({ subjects, kind, text, occurredAt }) =>
+      json({ id: await recordEvent({ subjects, kind, text, ...ctx, occurredAt: occurredAt ? new Date(occurredAt) : undefined }) }),
+  );
+
+  server.registerTool(
+    "search_persons",
+    {
+      description:
+        "Cherche des personnes (agriculteurs et conseillers) par nom, prénom, email ou téléphone. Renvoie aussi leurs fermes (contact) et fermes suivies (conseiller).",
+      inputSchema: { q: z.string().optional(), isAdvisor: z.boolean().optional().describe("true : conseillers uniquement"), limit: z.number().int().max(200).optional() },
+      annotations: { readOnlyHint: true },
+    },
+    async (args) => json(await searchPersons(args)),
+  );
+
+  server.registerTool(
+    "get_person",
+    { description: "Fiche complète d'une personne : fermes, fermes suivies, structures, projets, historique.", inputSchema: { id: z.number().int() }, annotations: { readOnlyHint: true } },
+    async ({ id }) => json((await getPerson(id)) ?? { error: `Personne #${id} introuvable` }),
+  );
+
+  server.registerTool(
+    "create_person",
+    {
+      description:
+        "Crée une personne sans ferme (typiquement un conseiller), avec ses structures et projets. Si une personne de même nom a le même email ou téléphone, elle est complétée au lieu d'être dupliquée (existing: true). Pour un agriculteur, préférer create_farm avec contacts.",
+      inputSchema: personCreateSchema.shape,
+    },
+    async (args) => json(await createPerson(args, ctx)),
+  );
+
+  server.registerTool(
+    "update_person",
+    { description: "Met à jour une personne (coordonnées, statut do_not_contact, accord HubSpot…). Tracé dans l'historique.", inputSchema: { id: z.number().int(), note: z.string().optional(), ...personUpdateSchema.shape } },
+    async ({ id, note, ...fields }) => json({ changes: await updatePerson(id, fields, { ...ctx, note }) }),
+  );
+
+  server.registerTool(
+    "link_person_to_farm",
+    {
+      description: "Lie une personne existante à une ferme existante : comme contact (agriculteur de la ferme) ou comme conseiller en lien.",
+      inputSchema: {
+        personId: z.number().int(),
+        farmId: z.number().int(),
+        as: z.enum(["contact", "advisor"]),
+        role: z.string().optional().describe("Ex. : associé, salarié, technicien bovin…"),
+        note: z.string().optional(),
+      },
+    },
+    async (args) => {
+      await linkPersonToFarm(args, ctx);
+      return json({ ok: true });
+    },
+  );
+
+  server.registerTool(
+    "list_projects",
+    { description: "Liste les projets (filtre facultatif sur le nom).", inputSchema: { q: z.string().optional() }, annotations: { readOnlyHint: true } },
+    async ({ q }) => json(await searchProjects(q)),
+  );
+
+  server.registerTool(
+    "add_to_project",
+    {
+      description: "Rattache des fermes et/ou des personnes à un projet (id ou nom ; créé s'il n'existe pas).",
+      inputSchema: {
+        project: z.union([z.number().int(), z.string().min(1)]),
+        farmIds: z.array(z.number().int()).default([]),
+        personIds: z.array(z.number().int()).default([]),
+      },
+    },
+    async ({ project, farmIds, personIds }) => {
+      const projectId = await findOrCreateProject(project);
+      for (const farmId of farmIds) await db.insert(projectFarms).values({ projectId, farmId }).onDuplicateKeyUpdate({ set: { farmId } });
+      for (const personId of personIds) await db.insert(projectPersons).values({ projectId, personId }).onDuplicateKeyUpdate({ set: { personId } });
+      return json({ projectId });
+    },
+  );
+
+  return server;
+}

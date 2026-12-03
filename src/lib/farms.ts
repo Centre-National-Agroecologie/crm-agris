@@ -1,0 +1,396 @@
+/**
+ * Service "fermes" : recherche multicritère à facettes, fiche complète, création rapide.
+ * Utilisé à la fois par les pages web, l'API et le serveur MCP : toute la logique métier est ici.
+ */
+import { and, asc, eq, inArray, isNull, like, or, sql, type SQL } from "drizzle-orm";
+import { z } from "zod";
+import { db, type Executor } from "@/db";
+import {
+  advisorFarms,
+  farmContacts,
+  farmLinks,
+  farms,
+  farmStructures,
+  farmTags,
+  persons,
+  projectFarms,
+  projects,
+  structures,
+  tagCategories,
+  tags,
+  linkKinds,
+} from "@/db/schema";
+import { diff, listEvents, recordEvent } from "./history";
+import { departmentFromPostalCode, nameKey, normalizeEmail, normalizePhone } from "./normalize";
+import { findOrCreateProject } from "./projects";
+
+// ---------------------------------------------------------------------------
+// Recherche
+// ---------------------------------------------------------------------------
+
+export const farmSearchSchema = z.object({
+  q: z.string().trim().optional(),
+  tagIds: z.array(z.coerce.number().int()).default([]),
+  departments: z.array(z.string()).default([]),
+  structureId: z.coerce.number().int().optional(),
+  advisorId: z.coerce.number().int().optional(),
+  includeInactive: z.coerce.boolean().default(false),
+  /** Fermes auxquelles il manque une info (page "Ajout d'informations") */
+  missing: z.array(z.enum(["address", "gps", "phone", "email", "contact", "description"])).default([]),
+  offset: z.coerce.number().int().min(0).default(0),
+  limit: z.coerce.number().int().min(1).max(500).default(50),
+});
+export type FarmSearch = z.input<typeof farmSearchSchema>;
+
+function buildWhere(f: z.output<typeof farmSearchSchema>): SQL | undefined {
+  const conds: (SQL | undefined)[] = [isNull(farms.mergedIntoId)];
+  if (!f.includeInactive) conds.push(eq(farms.status, "active"));
+  if (f.q) {
+    const term = `%${f.q}%`;
+    const personMatch = db
+      .select({ id: farmContacts.farmId })
+      .from(farmContacts)
+      .innerJoin(persons, eq(persons.id, farmContacts.personId))
+      .where(or(like(persons.lastName, term), like(persons.firstName, term), like(persons.email, term)));
+    conds.push(or(like(farms.name, term), like(farms.city, term), like(farms.description, term), inArray(farms.id, personMatch)));
+  }
+  if (f.departments.length) conds.push(inArray(farms.department, f.departments));
+  if (f.tagIds.length) {
+    // La ferme doit avoir TOUS les tags sélectionnés
+    const withAllTags = db
+      .select({ id: farmTags.farmId })
+      .from(farmTags)
+      .where(inArray(farmTags.tagId, f.tagIds))
+      .groupBy(farmTags.farmId)
+      .having(sql`count(distinct ${farmTags.tagId}) = ${f.tagIds.length}`);
+    conds.push(inArray(farms.id, withAllTags));
+  }
+  if (f.structureId) {
+    conds.push(inArray(farms.id, db.select({ id: farmStructures.farmId }).from(farmStructures).where(eq(farmStructures.structureId, f.structureId))));
+  }
+  if (f.advisorId) {
+    conds.push(inArray(farms.id, db.select({ id: advisorFarms.farmId }).from(advisorFarms).where(eq(advisorFarms.advisorId, f.advisorId))));
+  }
+  for (const m of f.missing) {
+    const contactsWith = (col: typeof persons.phone | typeof persons.email) =>
+      db
+        .select({ id: farmContacts.farmId })
+        .from(farmContacts)
+        .innerJoin(persons, eq(persons.id, farmContacts.personId))
+        .where(sql`${col} is not null and ${col} <> ''`);
+    if (m === "address") conds.push(sql`(${farms.address} is null or ${farms.address} = '')`);
+    if (m === "gps") conds.push(sql`${farms.lat} is null`);
+    if (m === "description") conds.push(sql`(${farms.description} is null or ${farms.description} = '')`);
+    if (m === "phone") conds.push(sql`${farms.id} not in (${contactsWith(persons.phone)})`);
+    if (m === "email") conds.push(sql`${farms.id} not in (${contactsWith(persons.email)})`);
+    if (m === "contact") conds.push(sql`${farms.id} not in (select farm_id from farm_contacts)`);
+  }
+  return and(...conds);
+}
+
+export async function searchFarms(input: FarmSearch) {
+  const f = farmSearchSchema.parse(input);
+  const where = buildWhere(f);
+
+  const rows = await db
+    .select({
+      id: farms.id,
+      name: farms.name,
+      city: farms.city,
+      department: farms.department,
+      lat: farms.lat,
+      lng: farms.lng,
+      status: farms.status,
+    })
+    .from(farms)
+    .where(where)
+    .orderBy(asc(farms.name))
+    .limit(f.limit)
+    .offset(f.offset);
+
+  const ids = rows.map((r) => r.id);
+  const [contactRows, tagRows, [{ total } = { total: 0 }]] = await Promise.all([
+    ids.length
+      ? db
+          .select({ farmId: farmContacts.farmId, firstName: persons.firstName, lastName: persons.lastName, isPrimary: farmContacts.isPrimary })
+          .from(farmContacts)
+          .innerJoin(persons, eq(persons.id, farmContacts.personId))
+          .where(inArray(farmContacts.farmId, ids))
+      : [],
+    ids.length
+      ? db
+          .select({ farmId: farmTags.farmId, id: tags.id, name: tags.name, category: tags.category })
+          .from(farmTags)
+          .innerJoin(tags, eq(tags.id, farmTags.tagId))
+          .where(and(inArray(farmTags.farmId, ids), eq(tags.category, "atelier")))
+      : [],
+    db.select({ total: sql<number>`count(*)` }).from(farms).where(where),
+  ]);
+
+  const items = rows.map((r) => ({
+    ...r,
+    contacts: contactRows
+      .filter((c) => c.farmId === r.id)
+      .sort((a, b) => Number(b.isPrimary) - Number(a.isPrimary))
+      .map((c) => [c.firstName, c.lastName].filter(Boolean).join(" ")),
+    ateliers: tagRows.filter((t) => t.farmId === r.id).map((t) => t.name),
+  }));
+
+  return { items, total: Number(total), nextOffset: f.offset + rows.length < Number(total) ? f.offset + rows.length : null };
+}
+
+/** Facettes : nombre de fermes par tag et par département, pour les critères courants. */
+export async function farmFacets(input: FarmSearch) {
+  const f = farmSearchSchema.parse(input);
+  const where = buildWhere(f);
+  const matching = db.select({ id: farms.id }).from(farms).where(where);
+  const [tagCounts, deptCounts] = await Promise.all([
+    db
+      .select({ id: tags.id, name: tags.name, category: tags.category, count: sql<number>`count(*)` })
+      .from(farmTags)
+      .innerJoin(tags, eq(tags.id, farmTags.tagId))
+      .where(inArray(farmTags.farmId, matching))
+      .groupBy(tags.id, tags.name, tags.category)
+      .orderBy(sql`count(*) desc`),
+    db
+      .select({ department: farms.department, count: sql<number>`count(*)` })
+      .from(farms)
+      .where(where)
+      .groupBy(farms.department)
+      .orderBy(asc(farms.department)),
+  ]);
+  return {
+    tags: Object.fromEntries(tagCategories.map((c) => [c, tagCounts.filter((t) => t.category === c).map((t) => ({ ...t, count: Number(t.count) }))])),
+    departments: deptCounts.map((d) => ({ ...d, count: Number(d.count) })),
+  };
+}
+
+// ---------------------------------------------------------------------------
+// Fiche complète
+// ---------------------------------------------------------------------------
+
+export async function getFarm(id: number) {
+  const farm = await db.query.farms.findFirst({
+    where: eq(farms.id, id),
+    with: {
+      contacts: { with: { person: true } },
+      advisors: { with: { advisor: true } },
+      structures: { with: { structure: true } },
+      tags: { with: { tag: true } },
+      links: true,
+      projects: { with: { project: true } },
+      sourcePerson: true,
+    },
+  });
+  if (!farm) return null;
+  const history = await listEvents({ type: "farm", id });
+  return { ...farm, history };
+}
+
+// ---------------------------------------------------------------------------
+// Création rapide
+// ---------------------------------------------------------------------------
+
+/** Date ISO (2025-01-09 ou 2025-01-09T10:00:00Z) — une chaîne pour rester représentable en JSON Schema (MCP) */
+export const isoDate = z.union([z.iso.date(), z.iso.datetime({ offset: true })]).describe("Date ISO, ex. 2025-01-09");
+
+export const personInput = z.object({
+  /** Personne existante ; sinon elle est créée (ou retrouvée par email/téléphone + nom) */
+  id: z.number().int().optional(),
+  firstName: z.string().trim().optional(),
+  lastName: z.string().trim().min(1),
+  phone: z.string().optional(),
+  email: z.string().optional(),
+});
+
+export const farmCreateSchema = z.object({
+  name: z.string().trim().min(1, "Le nom de la ferme est obligatoire"),
+  description: z.string().optional(),
+  address: z.string().optional(),
+  postalCode: z.string().optional(),
+  city: z.string().optional(),
+  inseeCode: z.string().optional(),
+  lat: z.number().optional(),
+  lng: z.number().optional(),
+  sizeHa: z.number().optional(),
+  uth: z.number().optional(),
+  particularities: z.string().optional(),
+  /** Code département, si on ne connaît pas l'adresse précise (sinon déduit du code postal) */
+  department: z.string().regex(/^(\d{2}|2A|2B|97\d)$/).optional(),
+  contacts: z.array(personInput).default([]),
+  /** Personne grâce à qui on a eu la fiche : existante (id) ou à créer */
+  source: personInput.extend({ isAdvisor: z.boolean().default(true) }).optional(),
+  /** Petit texte expliquant d'où vient l'info — stocké dans l'historique */
+  sourceNote: z.string().optional(),
+  /** Date à laquelle l'information a été recueillie (ISO), par défaut maintenant */
+  occurredAt: isoDate.optional(),
+  /** Tags existants (ids) ou nouveaux (catégorie + nom) */
+  tags: z.array(z.union([z.number().int(), z.object({ category: z.enum(tagCategories), name: z.string().trim().min(1) })])).default([]),
+  links: z.array(z.object({ url: z.url(), label: z.string().optional(), kind: z.enum(linkKinds).default("other") })).default([]),
+  structureIds: z.array(z.number().int()).default([]),
+  /** Projets existants (ids) ou à créer (noms) */
+  projects: z.array(z.union([z.number().int(), z.string().trim().min(1)])).default([]),
+});
+export type FarmCreate = z.input<typeof farmCreateSchema>;
+
+export async function upsertPerson(q: Executor, p: z.output<typeof personInput> & { isAdvisor?: boolean }, authorId: number | null): Promise<number> {
+  if (p.id) return p.id;
+  const existing = await findSamePerson(p, q);
+  if (existing) {
+    if (p.isAdvisor) await q.update(persons).set({ isAdvisor: true }).where(eq(persons.id, existing));
+    return existing;
+  }
+  const [res] = await q.insert(persons).values({
+    firstName: p.firstName || null,
+    lastName: p.lastName,
+    phone: normalizePhone(p.phone),
+    email: normalizeEmail(p.email),
+    isAdvisor: p.isAdvisor ?? false,
+    createdBy: authorId,
+  });
+  return res.insertId;
+}
+
+export async function upsertTag(t: number | { category: (typeof tagCategories)[number]; name: string }, q: Executor = db): Promise<number> {
+  if (typeof t === "number") return t;
+  await q.insert(tags).values({ category: t.category, name: t.name }).onDuplicateKeyUpdate({ set: { name: t.name } });
+  const [row] = await q.select({ id: tags.id }).from(tags).where(and(eq(tags.category, t.category), eq(tags.name, t.name)));
+  return row!.id;
+}
+
+export async function createFarm(input: FarmCreate, ctx: { authorId: number | null; origin?: string }) {
+  const data = farmCreateSchema.parse(input);
+  return db.transaction(async (tx) => {
+    const sourcePersonId = data.source ? await upsertPerson(tx, data.source, ctx.authorId) : null;
+    const [res] = await tx.insert(farms).values({
+      name: data.name,
+      description: data.description,
+      address: data.address,
+      postalCode: data.postalCode,
+      city: data.city,
+      inseeCode: data.inseeCode,
+      department: departmentFromPostalCode(data.postalCode) ?? data.department,
+      lat: data.lat,
+      lng: data.lng,
+      sizeHa: data.sizeHa,
+      uth: data.uth,
+      particularities: data.particularities,
+      sourcePersonId,
+      createdBy: ctx.authorId,
+    });
+    const farmId = res.insertId;
+
+    const contactIds: number[] = [];
+    for (const [i, c] of data.contacts.entries()) {
+      const personId = await upsertPerson(tx, c, ctx.authorId);
+      contactIds.push(personId);
+      await tx.insert(farmContacts).values({ farmId, personId, isPrimary: i === 0 });
+    }
+    if (sourcePersonId && data.source?.isAdvisor) {
+      await tx.insert(advisorFarms).values({ advisorId: sourcePersonId, farmId }).onDuplicateKeyUpdate({ set: { farmId } });
+    }
+    for (const t of data.tags) {
+      await tx.insert(farmTags).values({ farmId, tagId: await upsertTag(t, tx) }).onDuplicateKeyUpdate({ set: { farmId } });
+    }
+    if (data.links.length) await tx.insert(farmLinks).values(data.links.map((l) => ({ ...l, farmId })));
+    if (data.structureIds.length) await tx.insert(farmStructures).values(data.structureIds.map((structureId) => ({ farmId, structureId })));
+    for (const p of data.projects) {
+      await tx.insert(projectFarms).values({ farmId, projectId: await findOrCreateProject(p, tx) }).onDuplicateKeyUpdate({ set: { farmId } });
+    }
+
+    await recordEvent({
+      subjects: [
+        { type: "farm", id: farmId },
+        ...contactIds.map((id) => ({ type: "person" as const, id })),
+        ...(sourcePersonId ? [{ type: "person" as const, id: sourcePersonId }] : []),
+      ],
+      kind: "created",
+      text: data.sourceNote || null,
+      data: { sourcePersonId },
+      authorId: ctx.authorId,
+      origin: ctx.origin,
+      occurredAt: data.occurredAt ? new Date(data.occurredAt) : undefined,
+    }, tx);
+    return farmId;
+  });
+}
+
+/** Autocomplétion des vocabulaires */
+export async function suggestTags(category: (typeof tagCategories)[number], q: string, limit = 20) {
+  return db
+    .select({ id: tags.id, name: tags.name })
+    .from(tags)
+    .where(and(eq(tags.category, category), like(tags.name, `%${q}%`)))
+    .orderBy(asc(tags.name))
+    .limit(limit);
+}
+
+/**
+ * Retrouve une personne déjà en base : même email ou même téléphone, ET même nom de famille
+ * (plusieurs associés d'un GAEC partagent souvent le même email ou téléphone).
+ */
+export async function findSamePerson(p: { lastName: string; email?: string | null; phone?: string | null }, q: Executor = db): Promise<number | null> {
+  const email = normalizeEmail(p.email);
+  const phone = normalizePhone(p.phone);
+  if (!email && !phone) return null;
+  const candidates = await q
+    .select({ id: persons.id, lastName: persons.lastName })
+    .from(persons)
+    .where(or(email ? eq(persons.email, email) : undefined, phone ? eq(persons.phone, phone) : undefined));
+  return candidates.find((c) => nameKey(c.lastName) === nameKey(p.lastName))?.id ?? null;
+}
+
+export { projects, structures };
+
+// ---------------------------------------------------------------------------
+// Mise à jour (champs simples + ajout de tags), historisée
+// ---------------------------------------------------------------------------
+
+export const farmUpdateSchema = farmCreateSchema
+  .pick({ name: true, description: true, address: true, postalCode: true, city: true, inseeCode: true, department: true, lat: true, lng: true, sizeHa: true, uth: true, particularities: true })
+  .partial()
+  .extend({
+    status: z.enum(["active", "do_not_contact"]).optional(),
+    statusReason: z.string().optional(),
+    addTags: farmCreateSchema.shape.tags.optional(),
+    removeTagIds: z.array(z.number().int()).optional(),
+    addLinks: farmCreateSchema.shape.links.optional(),
+    addProjects: farmCreateSchema.shape.projects.optional(),
+  });
+export type FarmUpdate = z.input<typeof farmUpdateSchema>;
+
+export async function updateFarm(id: number, input: FarmUpdate, ctx: { authorId: number | null; origin?: string; note?: string }) {
+  const { addTags, removeTagIds, addLinks, addProjects, ...fields } = farmUpdateSchema.parse(input);
+  return db.transaction(async (tx) => {
+    const [before] = await tx.select().from(farms).where(eq(farms.id, id));
+    if (!before) throw new Error(`Ferme #${id} introuvable`);
+    const values = { ...fields, ...(fields.postalCode !== undefined ? { department: departmentFromPostalCode(fields.postalCode) ?? fields.department } : {}) };
+    const changes = diff(before, values);
+    if (Object.keys(changes).length) await tx.update(farms).set(values).where(eq(farms.id, id));
+    const addedTagIds: number[] = [];
+    for (const t of addTags ?? []) {
+      const tagId = await upsertTag(t, tx);
+      addedTagIds.push(tagId);
+      await tx.insert(farmTags).values({ farmId: id, tagId }).onDuplicateKeyUpdate({ set: { farmId: id } });
+    }
+    if (addLinks?.length) await tx.insert(farmLinks).values(addLinks.map((l) => ({ ...l, farmId: id })));
+    for (const p of addProjects ?? []) {
+      await tx.insert(projectFarms).values({ farmId: id, projectId: await findOrCreateProject(p, tx) }).onDuplicateKeyUpdate({ set: { farmId: id } });
+    }
+    if (removeTagIds?.length) await tx.delete(farmTags).where(and(eq(farmTags.farmId, id), inArray(farmTags.tagId, removeTagIds)));
+    if (Object.keys(changes).length || addedTagIds.length || removeTagIds?.length || addLinks?.length || addProjects?.length) {
+      await recordEvent(
+        {
+          subjects: [{ type: "farm", id }],
+          kind: changes.status ? "status_changed" : "updated",
+          text: ctx.note ?? null,
+          data: { changes, addedTagIds, removedTagIds: removeTagIds ?? [], addedLinks: addLinks ?? [], addedProjects: addProjects ?? [] },
+          authorId: ctx.authorId,
+          origin: ctx.origin,
+        },
+        tx,
+      );
+    }
+    return changes;
+  });
+}
