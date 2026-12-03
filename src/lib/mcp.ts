@@ -132,7 +132,7 @@ export function buildMcpServer(user: User) {
       description: "Met à jour les champs d'une ferme, ajoute/retire des tags. La modification est tracée dans l'historique (note facultative).",
       inputSchema: { id: z.number().int(), note: z.string().optional(), ...farmUpdateSchema.shape },
     },
-    async ({ id, note, ...fields }) => json({ changes: await updateFarm(id, fields, { ...ctx, note }) }),
+    async ({ id, note, ...fields }) => json(await updateFarm(id, fields, { ...ctx, note })),
   );
 
   server.registerTool(
@@ -187,7 +187,7 @@ export function buildMcpServer(user: User) {
   server.registerTool(
     "update_person",
     { description: "Met à jour une personne (coordonnées, statut do_not_contact, accord HubSpot…). Tracé dans l'historique.", inputSchema: { id: z.number().int(), note: z.string().optional(), ...personUpdateSchema.shape } },
-    async ({ id, note, ...fields }) => json({ changes: await updatePerson(id, fields, { ...ctx, note }) }),
+    async ({ id, note, ...fields }) => json(await updatePerson(id, fields, { ...ctx, note })),
   );
 
   server.registerTool(

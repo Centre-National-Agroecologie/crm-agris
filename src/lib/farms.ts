@@ -21,7 +21,7 @@ import {
   linkKinds,
 } from "@/db/schema";
 import { diff, listEvents, recordEvent } from "./history";
-import { departmentFromPostalCode, normalizeEmail, normalizePhone } from "./normalize";
+import { departmentFromPostalCode, emptyToNull, normalizeEmail, normalizePhone } from "./normalize";
 import { isSamePerson } from "./person-rules";
 import { findOrCreateProject } from "./projects";
 
@@ -54,8 +54,18 @@ function buildWhere(f: z.output<typeof farmSearchSchema>): SQL | undefined {
       .select({ id: farmContacts.farmId })
       .from(farmContacts)
       .innerJoin(persons, eq(persons.id, farmContacts.personId))
-      .where(or(like(persons.lastName, term), like(persons.firstName, term), like(persons.email, term)));
-    conds.push(or(like(farms.name, term), like(farms.city, term), like(farms.description, term), inArray(farms.id, personMatch)));
+      .where(or(like(persons.lastName, term), like(persons.firstName, term), like(persons.email, term), normalizePhone(f.q) ? eq(persons.phone, normalizePhone(f.q)!) : undefined));
+    const phone = normalizePhone(f.q);
+    conds.push(
+      or(
+        like(farms.name, term),
+        like(farms.city, term),
+        like(farms.description, term),
+        like(farms.email, term),
+        phone ? eq(farms.phone, phone) : undefined,
+        inArray(farms.id, personMatch),
+      ),
+    );
   }
   if (f.departments.length) conds.push(inArray(farms.department, f.departments));
   if (f.toReview) conds.push(sql`${farms.reviewNote} is not null`);
@@ -384,7 +394,7 @@ export async function updateFarm(id: number, input: FarmUpdate, ctx: { authorId:
     const [before] = await tx.select().from(farms).where(eq(farms.id, id));
     if (!before) throw new Error(`Ferme #${id} introuvable`);
     const values = {
-      ...fields,
+      ...emptyToNull(fields),
       ...(fields.postalCode !== undefined ? { department: departmentFromPostalCode(fields.postalCode) ?? fields.department } : {}),
       ...(fields.email !== undefined ? { email: normalizeEmail(fields.email) } : {}),
       ...(fields.phone !== undefined ? { phone: normalizePhone(fields.phone) } : {}),
@@ -416,6 +426,6 @@ export async function updateFarm(id: number, input: FarmUpdate, ctx: { authorId:
         tx,
       );
     }
-    return changes;
+    return { changes, addedTagIds, removedTagIds: removeTagIds ?? [] };
   });
 }

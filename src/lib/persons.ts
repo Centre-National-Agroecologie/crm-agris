@@ -7,7 +7,7 @@ import { db } from "@/db";
 import { advisorFarms, farmContacts, farms, persons, personStructures, personTags, projectPersons, structures, structureTypes, tags } from "@/db/schema";
 import { farmCreateSchema, findSamePerson, isoDate, personInput, upsertPerson, upsertTag } from "./farms";
 import { diff, listEvents, recordEvent } from "./history";
-import { departmentFromPostalCode, normalizeEmail, normalizePhone } from "./normalize";
+import { departmentFromPostalCode, emptyToNull, normalizeEmail, normalizePhone } from "./normalize";
 import { findOrCreateProject } from "./projects";
 
 type Ctx = { authorId: number | null; origin?: string };
@@ -163,7 +163,7 @@ export const personUpdateSchema = z.object({
 export async function updatePerson(id: number, input: z.input<typeof personUpdateSchema>, ctx: Ctx & { note?: string }) {
   const { addTags, removeTagIds, ...data } = personUpdateSchema.parse(input);
   const values = {
-    ...data,
+    ...emptyToNull(data),
     ...(data.postalCode !== undefined ? { department: departmentFromPostalCode(data.postalCode) ?? data.department } : {}),
     ...(data.reviewNote !== undefined ? { reviewNote: data.reviewNote || null } : {}),
     ...(data.phone !== undefined ? { phone: normalizePhone(data.phone) } : {}),
@@ -189,7 +189,7 @@ export async function updatePerson(id: number, input: z.input<typeof personUpdat
       ...ctx,
     });
   }
-  return changes;
+  return { changes, addedTagIds, removedTagIds: removeTagIds ?? [] };
 }
 
 /** Lie une personne à une ferme, comme contact (agriculteur) ou comme conseiller en lien. */

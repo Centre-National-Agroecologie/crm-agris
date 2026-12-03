@@ -63,3 +63,8 @@ export function departmentFromPostalCode(cp: string | null | undefined): string 
   if (cp.startsWith("20")) return Number(cp) < 20200 ? "2A" : "2B";
   return cp.slice(0, 2);
 }
+
+/** Remplace les chaînes vides (ou blanches) par null : « vider un champ » doit l'effacer, pas stocker "". */
+export function emptyToNull<T extends Record<string, unknown>>(obj: T): T {
+  return Object.fromEntries(Object.entries(obj).map(([k, v]) => [k, typeof v === "string" && v.trim() === "" ? null : v])) as T;
+}

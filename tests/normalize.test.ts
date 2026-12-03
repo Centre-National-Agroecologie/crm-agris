@@ -47,3 +47,8 @@ test.each([
   ["97400", "974"],
   ["1234", null],
 ])("departmentFromPostalCode(%s) = %s", (cp, dept) => expect(departmentFromPostalCode(cp)).toBe(dept));
+
+test("emptyToNull efface les chaînes vides sans toucher au reste", async () => {
+  const { emptyToNull } = await import("@/lib/normalize");
+  expect(emptyToNull({ a: "", b: "  ", c: "x", d: 0, e: undefined }) as Record<string, unknown>).toEqual({ a: null, b: null, c: "x", d: 0, e: undefined });
+});
