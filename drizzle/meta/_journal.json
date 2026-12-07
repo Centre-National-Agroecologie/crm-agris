@@ -127,6 +127,13 @@
       "when": 1796646623440,
       "tag": "0017_pays_et_region",
       "breakpoints": true
+    },
+    {
+      "idx": 18,
+      "version": "5",
+      "when": 1796647789468,
+      "tag": "0018_apercus_entites_html",
+      "breakpoints": true
     }
   ]
 }

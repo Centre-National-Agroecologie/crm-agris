@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { decodeEntities, detectLinkKind, displayDomain, isPrivateAddress, needsPreview, parseLinkPreview } from "../src/lib/link-rules";
+import { cleanText, decodeEntities, detectLinkKind, displayDomain, isPrivateAddress, needsPreview, parseLinkPreview } from "../src/lib/link-rules";
 
 describe("liens des fermes", () => {
   test("type déduit de l'URL", () => {
@@ -50,4 +50,11 @@ describe("liens des fermes", () => {
     expect(needsPreview({ title: null, previewFetchedAt: new Date("2026-12-04T08:00:00Z") }, now)).toBe(false);
     expect(needsPreview({ title: null, previewFetchedAt: new Date("2026-12-02T08:00:00Z") }, now)).toBe(true);
   });
+});
+
+test("aperçus : entités encodées deux fois (LinkedIn) et entités nommées", () => {
+  const html = `<meta property="og:description" content="agriculteur dans l&amp;#39;Yonne &amp;mdash; BILLECO&amp;hellip;">`;
+  expect(parseLinkPreview(html, "https://fr.linkedin.com/in/x").description).toBe("agriculteur dans l'Yonne — BILLECO…");
+  expect(cleanText("É&Eacute;l&eacute;vage&nbsp;bio", 100)).toBe("ÉÉlévage bio");
+  expect(decodeEntities("&inconnue;")).toBe("&inconnue;");
 });

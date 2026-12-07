@@ -36,14 +36,22 @@ export function displayDomain(url: string): string {
   }
 }
 
-const ENTITIES: Record<string, string> = { amp: "&", lt: "<", gt: ">", quot: '"', apos: "'", nbsp: " " };
+/** Entités nommées courantes dans les métadonnées des pages (les autres sont rares : laissées telles quelles) */
+const ENTITIES: Record<string, string> = {
+  amp: "&", lt: "<", gt: ">", quot: '"', apos: "'", nbsp: " ",
+  mdash: "—", ndash: "–", hellip: "…", laquo: "«", raquo: "»", lsquo: "‘", rsquo: "’", ldquo: "“", rdquo: "”",
+  bull: "•", middot: "·", deg: "°", euro: "€", copy: "©", reg: "®", trade: "™", times: "×",
+  agrave: "à", acirc: "â", auml: "ä", ccedil: "ç", eacute: "é", egrave: "è", ecirc: "ê", euml: "ë", icirc: "î", iuml: "ï",
+  ocirc: "ô", ouml: "ö", ugrave: "ù", ucirc: "û", uuml: "ü", oelig: "œ", aelig: "æ",
+  Agrave: "À", Ccedil: "Ç", Eacute: "É", Egrave: "È", Ecirc: "Ê", Ocirc: "Ô", OElig: "Œ",
+};
 export function decodeEntities(s: string): string {
   return s.replace(/&(#x?[0-9a-f]+|[a-z]+);/gi, (m, e: string) => {
     if (e[0] === "#") {
       const code = e[1]?.toLowerCase() === "x" ? parseInt(e.slice(2), 16) : parseInt(e.slice(1), 10);
       return Number.isFinite(code) ? String.fromCodePoint(code) : m;
     }
-    return ENTITIES[e.toLowerCase()] ?? m;
+    return ENTITIES[e] ?? ENTITIES[e.toLowerCase()] ?? m;
   });
 }
 
@@ -56,8 +64,12 @@ function attributes(tag: string): Record<string, string> {
   return out;
 }
 
-const clean = (s: string | undefined | null, max: number) => {
-  const t = s?.replace(/\s+/g, " ").trim();
+/**
+ * Texte affiché : entités décodées une seconde fois (LinkedIn et d'autres encodent deux fois : `&amp;#39;` devient
+ * `&#39;` après la lecture de l'attribut), espaces normalisés, longueur limitée.
+ */
+export const cleanText = (s: string | undefined | null, max: number) => {
+  const t = s && decodeEntities(s).replace(/\s+/g, " ").trim();
   return t ? (t.length > max ? `${t.slice(0, max - 1)}…` : t) : null;
 };
 
@@ -92,10 +104,10 @@ export function parseLinkPreview(html: string, pageUrl: string): LinkPreview {
   }
   const title = meta.get("og:title") ?? meta.get("twitter:title") ?? head.match(/<title[^>]*>([^<]*)<\/title>/i)?.[1];
   return {
-    title: clean(title && decodeEntities(title), 500),
-    description: clean(meta.get("og:description") ?? meta.get("twitter:description") ?? meta.get("description"), 1000),
+    title: cleanText(title && decodeEntities(title), 500),
+    description: cleanText(meta.get("og:description") ?? meta.get("twitter:description") ?? meta.get("description"), 1000),
     imageUrl: absoluteHttps(meta.get("og:image") ?? meta.get("og:image:url") ?? meta.get("twitter:image"), pageUrl),
-    siteName: clean(meta.get("og:site_name"), 255),
+    siteName: cleanText(meta.get("og:site_name"), 255),
     faviconUrl: absoluteHttps(favicon ?? "/favicon.ico", pageUrl),
   };
 }
