@@ -53,3 +53,21 @@ jobs:
           tags: |
             ${{ env.IMAGE }}:latest
             ${{ env.IMAGE }}:${{ github.sha }}
+
+  # Nettoyage du registre : on ne garde que les 3 images les plus récentes (latest comprise), pour pouvoir revenir
+  # en arrière sur le VPS. Les plateformes et attestations d'une image gardée sont conservées avec elle.
+  cleanup:
+    needs: image
+    runs-on: ubuntu-latest
+    # Deux nettoyages simultanés du même paquet ne sont pas sûrs
+    concurrency:
+      group: ghcr-cleanup
+    permissions:
+      packages: write
+    steps:
+      - uses: dataaxiom/ghcr-cleanup-action@v1
+        with:
+          package: crm-agris
+          keep-n-tagged: 3
+          delete-untagged: true
+          delete-partial-images: true
