@@ -18,8 +18,10 @@ export async function findOrCreateProject(p: number | string, q: Executor = db):
   return res.insertId;
 }
 
-const farmCount = sql<number>`(select count(*) from project_farms pf join farms f on f.id = pf.farm_id where pf.project_id = ${projects.id} and f.merged_into_id is null)`;
-const personCount = sql<number>`(select count(*) from project_persons pp where pp.project_id = ${projects.id})`;
+// Sous-requêtes corrélées : la table externe est nommée explicitement (`${projects.id}` serait rendu `id` sans
+// préfixe, et MySQL le rattacherait à la table de la sous-requête : compteurs toujours à 0)
+const farmCount = sql<number>`(select count(*) from project_farms pf join farms f on f.id = pf.farm_id where pf.project_id = projects.id and f.merged_into_id is null)`;
+const personCount = sql<number>`(select count(*) from project_persons pp where pp.project_id = projects.id)`;
 
 /** Projets (les plus récents d'abord), avec le nombre de fermes et de personnes */
 export async function searchProjects(q = "", limit = 50) {

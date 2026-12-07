@@ -1,0 +1,11 @@
+---
+import Layout from "@/layouts/Layout.astro";
+import PersonSearch from "@/components/PersonSearch";
+import { parseRoles } from "@/lib/roles";
+
+// ?role=advisor / ?role=farmer : filtre initial (liens depuis l'accueil, anciennes adresses /conseillers)
+const roles = parseRoles(Astro.url.searchParams.getAll("role"));
+---
+<Layout wide title="Personnes">
+  <PersonSearch client:load initialRoles={roles} />
+</Layout>

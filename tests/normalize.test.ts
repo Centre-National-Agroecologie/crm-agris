@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { departmentFromPostalCode, distanceMeters, formatPhone, nameKey, normalizeEmail, normalizePhone } from "@/lib/normalize";
+import { departmentFromPostalCode, distanceMeters, excerptAround, formatPhone, nameKey, normalizeEmail, normalizePhone } from "@/lib/normalize";
 
 describe("normalizePhone", () => {
   test.each([
@@ -61,4 +61,17 @@ test("strictPhone / strictEmail : vide → null, invalide → erreur", async () 
   expect(strictEmail(" ")).toBeNull();
   expect(strictEmail("A@B.fr")).toBe("a@b.fr");
   expect(() => strictEmail("pas-un-email")).toThrow("Email invalide");
+});
+
+describe("excerptAround", () => {
+  const text = "Commentaires : Exploitation grande culture et production d énergie photovoltaïque\n4 ans de SD et couverts permanents";
+  test("trouve le terme sans tenir compte des accents ni de la casse", () => {
+    expect(excerptAround(text, "PHOTOVOLTAIQUE", 20)).toBe("…d énergie photovoltaïque 4 ans de SD et…");
+    expect(excerptAround(text, "énergie", 1000)).toBe(text.replace(/\s+/g, " "));
+  });
+  test("null si absent ou vide", () => {
+    expect(excerptAround(text, "méthanisation")).toBeNull();
+    expect(excerptAround(null, "x")).toBeNull();
+    expect(excerptAround(text, "  ")).toBeNull();
+  });
 });

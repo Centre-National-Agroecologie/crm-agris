@@ -7,7 +7,7 @@ import { tags, type TagCategory } from "../src/db/schema";
 
 const REFERENCE: Record<TagCategory, string[]> = {
   atelier: [
-    "Céréales et oléoprotéagineux (COP)",
+    "Grandes cultures",
     "Cultures générales",
     "Maraîchage",
     "Horticulture",
@@ -27,7 +27,7 @@ const REFERENCE: Record<TagCategory, string[]> = {
   sol: ["Argileux", "Limoneux", "Sableux", "Argilo-calcaire", "Limono-argileux", "Hydromorphe", "Superficiel / caillouteux"],
   culture: [],
   levier: [],
-  materiel: [],
+  label: ["Agriculture biologique", "HVE", "Label Rouge", "Label Haie"],
 };
 
 let n = 0;

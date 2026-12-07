@@ -11,6 +11,7 @@ export function Editable({
   multiline = false,
   type = "text",
   display,
+  boxed = false,
 }: {
   value: string | number | null | undefined;
   onSave: (value: string) => Promise<unknown>;
@@ -19,6 +20,8 @@ export function Editable({
   type?: "text" | "email" | "tel" | "number";
   /** Rendu personnalisé de la valeur hors édition */
   display?: ReactNode;
+  /** Affiché comme un champ de formulaire (bordure) : pour les valeurs courtes d'un formulaire (surface, UTH…) */
+  boxed?: boolean;
 }) {
   const initial = value == null ? "" : String(value);
   const [editing, setEditing] = useState(false);
@@ -44,7 +47,7 @@ export function Editable({
 
   if (!editing) {
     return (
-      <span className="editable" tabIndex={0} onClick={() => setEditing(true)} onKeyDown={(e) => e.key === "Enter" && setEditing(true)} title="Cliquer pour modifier">
+      <span className={`editable${boxed ? " boxed" : ""}${multiline ? " multiline" : ""}`} tabIndex={0} onClick={() => setEditing(true)} onKeyDown={(e) => e.key === "Enter" && setEditing(true)} title="Cliquer pour modifier">
         {initial ? (display ?? initial) : <span className="muted">{placeholder}</span>}
       </span>
     );
@@ -66,8 +69,8 @@ export function Editable({
     },
   };
   return (
-    <span className="editing">
-      {multiline ? <textarea rows={4} {...common} /> : <input type={type} inputMode={type === "number" ? "decimal" : undefined} {...common} />}
+    <span className={multiline ? "editing multiline" : "editing"}>
+      {multiline ? <textarea rows={Math.min(15, Math.max(4, Math.ceil(draft.length / 70) + draft.split("\n").length))} {...common} /> : <input type={type} inputMode={type === "number" ? "decimal" : undefined} {...common} />}
       {multiline && <small className="muted">Ctrl+Entrée pour enregistrer, Échap pour annuler</small>}
       {error && <small className="error">{error}</small>}
     </span>

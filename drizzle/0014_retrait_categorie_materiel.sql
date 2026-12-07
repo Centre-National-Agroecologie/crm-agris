@@ -1,0 +1,1 @@
+ALTER TABLE `tags` MODIFY COLUMN `category` enum('atelier','culture','levier','elevage','sol','label') NOT NULL;

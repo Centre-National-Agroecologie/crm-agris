@@ -3,31 +3,99 @@
  * Les filtres sont repris dans l'URL (lien partageable, retour arrière, ex. /fermes?projectIds=3).
  */
 import { useCallback, useEffect, useRef, useState } from "react";
+import { formatBBox, parseBBox, type BBox } from "@/lib/bbox";
+import { FacetList } from "./Facets";
+import { precisionWarning, type GeoPrecision } from "@/lib/geo-rules";
 import FarmMap from "./FarmMap";
+import { ActiveFilters, Icon, SearchBox, SearchHeader, useLabels, type ActiveFilter } from "./shared";
 
 type FarmItem = {
   id: number;
   name: string;
   city: string | null;
   department: string | null;
+  description: string | null;
+  geoPrecision: GeoPrecision | null;
   status: string;
   reviewNote: string | null;
   contacts: string[];
-  ateliers: string[];
+  tags: { id: number; name: string; category: string }[];
+  /** Raison de la correspondance quand elle n'est pas visible (particularités, historique) */
+  match: { source: string; text: string } | null;
 };
 type Point = { id: number; name: string; lat: number; lng: number; status: string };
 type Facet = { id: number; name: string; count: number };
 type Facets = { tags: Record<string, Facet[]>; departments: { department: string | null; count: number }[]; projects: Facet[] };
-type Filters = { q: string; tagIds: number[]; departments: string[]; projectIds: number[] };
+type Filters = { q: string; tagIds: number[]; departments: string[]; projectIds: number[]; bbox: BBox | null };
 
 const CATEGORY_LABELS: Record<string, string> = {
   atelier: "Ateliers",
   culture: "Cultures",
   levier: "Leviers",
-  materiel: "Matériel",
   elevage: "Élevages",
   sol: "Sols",
+  label: "Labels",
 };
+
+/** Ordre d'affichage des tags sur les cartes de résultats : l'atelier d'abord */
+const TAG_ORDER = ["atelier", "label", "elevage", "culture", "levier", "sol"];
+const MAX_TAGS = 8;
+
+/** Carte de résultat : toute la carte mène à la fiche ; un clic sur un tag l'ajoute aux filtres */
+function FarmCard({ farm: f, onTag, onHover, activeTagIds }: { farm: FarmItem; onTag: (id: number) => void; onHover: (id: number | null) => void; activeTagIds: number[] }) {
+  const tags = [...f.tags].sort((a, b) => TAG_ORDER.indexOf(a.category) - TAG_ORDER.indexOf(b.category));
+  const place = [f.city, f.department && `(${f.department})`].filter(Boolean).join(" ");
+  return (
+    <article className={`result-card${f.status !== "active" ? " inactive" : ""}`} onMouseEnter={() => onHover(f.id)} onMouseLeave={() => onHover(null)}>
+      <header>
+        <a className="result-title" href={`/fermes/${f.id}`}>
+          {f.name}
+        </a>
+        {f.status !== "active" && <span className="pill danger">ne plus solliciter</span>}
+        {f.reviewNote && (
+          <span className="pill review" title={f.reviewNote}>
+            à vérifier
+          </span>
+        )}
+      </header>
+      <div className="result-meta">
+        <span title={precisionWarning(f.geoPrecision) ?? undefined}>
+          <Icon name="pin" />
+          {place || <span className="muted">localisation inconnue</span>}
+          {place && f.geoPrecision && f.geoPrecision !== "adresse" && <span className="muted"> · approx.</span>}
+        </span>
+        {f.contacts.length > 0 && (
+          <span>
+            <Icon name="user" />
+            {f.contacts.join(", ")}
+          </span>
+        )}
+      </div>
+      {f.description && <p className="result-desc">{f.description}</p>}
+      {f.match && (
+        <p className="result-match">
+          <span className="muted">{f.match.source} :</span> {f.match.text}
+        </p>
+      )}
+      {tags.length > 0 && (
+        <div className="result-tags">
+          {tags.slice(0, MAX_TAGS).map((t) => (
+            <button
+              type="button"
+              key={t.id}
+              className={`chip ${t.category === "atelier" ? "primary" : ""} ${activeTagIds.includes(t.id) ? "active" : ""}`}
+              title={activeTagIds.includes(t.id) ? "Retirer ce filtre" : "Filtrer sur ce critère"}
+              onClick={() => onTag(t.id)}
+            >
+              {t.name}
+            </button>
+          ))}
+          {tags.length > MAX_TAGS && <span className="muted chip-more">+{tags.length - MAX_TAGS}</span>}
+        </div>
+      )}
+    </article>
+  );
+}
 
 function toQuery(f: Filters, offset = 0) {
   const p = new URLSearchParams();
@@ -35,6 +103,7 @@ function toQuery(f: Filters, offset = 0) {
   f.tagIds.forEach((t) => p.append("tagIds", String(t)));
   f.departments.forEach((d) => p.append("departments", d));
   f.projectIds.forEach((id) => p.append("projectIds", String(id)));
+  if (f.bbox) p.set("bbox", formatBBox(f.bbox));
   if (offset) p.set("offset", String(offset));
   return p;
 }
@@ -42,7 +111,7 @@ function toQuery(f: Filters, offset = 0) {
 /** Filtres initiaux à partir des paramètres d'URL (lus côté serveur par la page, pour un rendu identique à l'hydratation) */
 export function filtersFromParams(p: URLSearchParams): Filters {
   const ints = (k: string) => p.getAll(k).map(Number).filter(Number.isInteger);
-  return { q: p.get("q") ?? "", tagIds: ints("tagIds"), departments: p.getAll("departments"), projectIds: ints("projectIds") };
+  return { q: p.get("q") ?? "", tagIds: ints("tagIds"), departments: p.getAll("departments"), projectIds: ints("projectIds"), bbox: parseBBox(p.get("bbox") ?? "") };
 }
 
 export default function FarmSearch({ initial }: { initial: Filters }) {
@@ -53,6 +122,7 @@ export default function FarmSearch({ initial }: { initial: Filters }) {
   const [nextOffset, setNextOffset] = useState<number | null>(0);
   const [facets, setFacets] = useState<Facets | null>(null);
   const [loading, setLoading] = useState(false);
+  const [hovered, setHovered] = useState<number | null>(null);
   const sentinel = useRef<HTMLDivElement>(null);
 
   const loadPage = useCallback(
@@ -74,7 +144,8 @@ export default function FarmSearch({ initial }: { initial: Filters }) {
       history.replaceState(null, "", `${location.pathname}${query.size ? `?${query}` : ""}`);
       loadPage(0, true);
       fetch(`/api/farms/facets?${query}`).then((r) => r.json()).then(setFacets);
-      fetch(`/api/farms/points?${query}`).then((r) => r.json()).then(setPoints);
+      // La carte montre tous les résultats hors critère de zone : on voit ce qu'il y a autour en dézoomant
+      fetch(`/api/farms/points?${toQuery({ ...filters, bbox: null })}`).then((r) => r.json()).then(setPoints);
     }, 200);
     return () => clearTimeout(t);
   }, [filters, loadPage]);
@@ -96,93 +167,75 @@ export default function FarmSearch({ initial }: { initial: Filters }) {
       return { ...f, [key]: list.includes(value) ? list.filter((v) => v !== value) : [...list, value] };
     });
 
-  const facetList = (title: string, list: Facet[], key: "tagIds" | "projectIds", max = 30) =>
-    list.length ? (
-      <section key={title}>
-        <h4>{title}</h4>
-        {list.slice(0, max).map((t) => (
-          <span key={t.id} className={`tag ${filters[key].includes(t.id) ? "active" : ""}`} onClick={() => toggle(key, t.id)}>
-            {t.name} <span className="count">{t.count}</span>
-          </span>
-        ))}
-      </section>
-    ) : null;
+  // Badges des critères actifs (libellés mémorisés : un tag coché peut disparaître des facettes)
+  const tagLabels = useLabels<number>();
+  const projectLabels = useLabels<number>();
+  Object.values(facets?.tags ?? {}).flat().forEach((t) => tagLabels.remember(t.id, t.name));
+  items.forEach((f) => f.tags.forEach((t) => tagLabels.remember(t.id, t.name)));
+  facets?.projects.forEach((p) => projectLabels.remember(p.id, p.name));
+  const active: ActiveFilter[] = [
+    ...filters.tagIds.map((id) => ({ key: `t${id}`, label: tagLabels.get(id, `Critère n° ${id}`), onRemove: () => toggle("tagIds", id) })),
+    ...filters.projectIds.map((id) => ({ key: `p${id}`, label: `Projet ${projectLabels.get(id, `n° ${id}`)}`, onRemove: () => toggle("projectIds", id) })),
+    ...filters.departments.map((d) => ({ key: `d${d}`, label: `Département ${d}`, onRemove: () => toggle("departments", d) })),
+    ...(filters.bbox ? [{ key: "bbox", label: "Zone de la carte", onRemove: () => setFilters((f) => ({ ...f, bbox: null })) }] : []),
+  ];
+
+  const facetList = (title: string, list: Facet[], key: "tagIds" | "projectIds") => (
+    <FacetList key={title} title={title} values={list.map((t) => ({ key: t.id, label: t.name, count: t.count }))} selected={filters[key]} onToggle={(id) => toggle(key, id)} />
+  );
 
   return (
-    <div className="search-layout">
-      <aside>
-        <input type="search" placeholder="Ferme, agriculteur, commune…" value={filters.q} onChange={(e) => setFilters({ ...filters, q: e.target.value })} />
-        {facets && Object.entries(facets.tags).map(([cat, list]) => facetList(CATEGORY_LABELS[cat] ?? cat, list, "tagIds"))}
-        {facets && facetList("Projets", facets.projects, "projectIds", 50)}
-        {facets && facets.departments.length > 0 && (
-          <section>
-            <h4>Départements</h4>
-            {facets.departments.map((d) =>
-              d.department ? (
-                <span key={d.department} className={`tag ${filters.departments.includes(d.department) ? "active" : ""}`} onClick={() => toggle("departments", d.department!)}>
-                  {d.department} <span className="count">{d.count}</span>
-                </span>
-              ) : null,
-            )}
-          </section>
-        )}
-      </aside>
+    <>
+      <SearchHeader title="Fermes" exportHref={`/api/farms/export?${toQuery(filters)}`} newHref="/fermes/nouvelle" newLabel="+ Nouvelle ferme" />
+      <div className="search-layout">
+        <aside>
+          {facets && Object.entries(facets.tags).map(([cat, list]) => facetList(CATEGORY_LABELS[cat] ?? cat, list, "tagIds"))}
+          {facets && facetList("Projets", facets.projects, "projectIds")}
+          {facets && (
+            <FacetList
+              title="Départements"
+              compact
+              max={12}
+              values={facets.departments.flatMap((d) => (d.department ? [{ key: d.department, label: d.department, count: d.count }] : []))}
+              selected={filters.departments}
+              onToggle={(d) => toggle("departments", d)}
+            />
+          )}
+        </aside>
 
-      <section>
-        <div style={{ display: "flex", gap: "0.5rem", alignItems: "center", marginBottom: "1rem" }}>
-          <strong style={{ flex: 1 }}>
-            {total} ferme{total > 1 ? "s" : ""}
-          </strong>
-          <a className="button secondary" href={`/api/farms/export?${toQuery(filters)}`}>
-            Export Excel
-          </a>
-        </div>
-        <table>
-          <thead>
-            <tr>
-              <th>Ferme</th>
-              <th>Contact</th>
-              <th>Dépt</th>
-              <th>Ateliers</th>
-            </tr>
-          </thead>
-          <tbody>
+        <section>
+          <SearchBox value={filters.q} onChange={(q) => setFilters({ ...filters, q })} placeholder="Rechercher une ferme, un agriculteur, une commune…" count={`${total} ferme${total > 1 ? "s" : ""}`} />
+          <ActiveFilters filters={active} onClear={() => setFilters((f) => ({ ...f, tagIds: [], projectIds: [], departments: [], bbox: null }))} />
+          <div className="result-grid">
             {items.map((f) => (
-              <tr key={f.id}>
-                <td>
-                  <a href={`/fermes/${f.id}`}>{f.name}</a>
-                  {f.status !== "active" && <span className="badge-danger"> · ne plus solliciter</span>}
-                  {f.reviewNote && (
-                    <span className="badge-review" title={f.reviewNote}>
-                      {" "}
-                      · à vérifier
-                    </span>
-                  )}
-                </td>
-                <td>{f.contacts.join(", ")}</td>
-                <td>{f.department}</td>
-                <td>
-                  {f.ateliers.map((a) => (
-                    <span key={a} className="tag">
-                      {a}
-                    </span>
-                  ))}
-                </td>
-              </tr>
+              <FarmCard key={f.id} farm={f} activeTagIds={filters.tagIds} onTag={(id) => toggle("tagIds", id)} onHover={setHovered} />
             ))}
-          </tbody>
-        </table>
-        <div ref={sentinel} style={{ height: 1 }} />
-        {loading && <p className="muted">Chargement…</p>}
-      </section>
+          </div>
+          {!loading && items.length === 0 && (
+            <p className="muted empty">
+              Aucune ferme ne correspond.
+              {filters.bbox && " La recherche est limitée à la zone de la carte : dézoomer ou fermer le bandeau sur la carte."}
+            </p>
+          )}
+          <div ref={sentinel} style={{ height: 1 }} />
+          {loading && <p className="muted">Chargement…</p>}
+        </section>
 
-      <div className="search-map">
-        <FarmMap farms={points.map((p) => ({ ...p, color: p.status === "active" ? undefined : "#a3271f" }))} height={560} />
-        <p className="muted">
-          {points.length} ferme{points.length > 1 ? "s" : ""} sur la carte
-          {total > points.length && ` · ${total - points.length} sans localisation`}
-        </p>
+        <div className="search-map">
+          <FarmMap
+            farms={points.map((p) => ({ ...p, color: p.status === "active" ? undefined : "#a3271f" }))}
+            height="max(420px, calc(100vh - 12rem))"
+            area={filters.bbox}
+            onAreaChange={(bbox) => setFilters((f) => ({ ...f, bbox }))}
+            highlight={hovered}
+          />
+          <p className="muted">
+            {filters.bbox
+              ? `${total} ferme${total > 1 ? "s" : ""} dans la zone`
+              : `${points.length} ferme${points.length > 1 ? "s" : ""} sur la carte${total > points.length ? ` · ${total - points.length} sans localisation` : ""}`}
+          </p>
+        </div>
       </div>
-    </div>
+    </>
   );
 }

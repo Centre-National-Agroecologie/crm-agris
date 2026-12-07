@@ -85,3 +85,34 @@ export function departmentFromPostalCode(cp: string | null | undefined): string 
 export function emptyToNull<T extends Record<string, unknown>>(obj: T): T {
   return Object.fromEntries(Object.entries(obj).map(([k, v]) => [k, typeof v === "string" && v.trim() === "" ? null : v])) as T;
 }
+
+/** Repli d'un caractère pour la comparaison : minuscules, sans accents (comme la collation MySQL *_ai_ci) */
+const fold = (s: string) => s.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase();
+
+/**
+ * Extrait d'un texte autour de la première occurrence de `term` (casse et accents ignorés), pour montrer
+ * pourquoi un résultat de recherche correspond. null si le terme est absent.
+ */
+export function excerptAround(text: string | null | undefined, term: string, radius = 60): string | null {
+  const needle = fold(term.trim());
+  if (!text || !needle) return null;
+  // Texte replié caractère par caractère, avec l'index d'origine de chaque caractère replié
+  let folded = "";
+  const origin: number[] = [];
+  for (let i = 0; i < text.length; i++) {
+    const f = fold(text[i]!);
+    folded += f;
+    for (let k = 0; k < f.length; k++) origin.push(i);
+  }
+  const at = folded.indexOf(needle);
+  if (at < 0) return null;
+  const start = origin[at]!;
+  const end = origin[at + needle.length - 1]! + 1;
+  let from = Math.max(0, start - radius);
+  let to = Math.min(text.length, end + radius);
+  // Coupe sur une limite de mot
+  if (from > 0) from = text.indexOf(" ", from) + 1 || from;
+  if (to < text.length) to = text.lastIndexOf(" ", to) > end ? text.lastIndexOf(" ", to) : to;
+  const body = text.slice(from, to).replace(/\s+/g, " ").trim();
+  return `${from > 0 ? "…" : ""}${body}${to < text.length ? "…" : ""}`;
+}

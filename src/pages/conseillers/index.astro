@@ -1,8 +1,4 @@
 ---
-import Layout from "@/layouts/Layout.astro";
-import AdvisorSearch from "@/components/AdvisorSearch";
+// Ancienne adresse de la recherche des conseillers : désormais la recherche des personnes, filtrée sur les conseillers
+return Astro.redirect("/personnes?role=advisor", 301);
 ---
-<Layout title="Conseillers">
-  <h1>Conseillers</h1>
-  <AdvisorSearch client:load />
-</Layout>

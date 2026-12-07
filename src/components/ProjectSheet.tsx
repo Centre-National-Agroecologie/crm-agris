@@ -37,16 +37,20 @@ export default function ProjectSheet({ initial }: { initial: Project }) {
   return (
     <div className="farm-sheet">
       {error && <p className="error">{error}</p>}
-      <h1>
-        <Editable value={project.name} onSave={(v) => patch({ name: v })} />
-      </h1>
-      <p className="muted inline-form">
-        Du <input type="date" style={{ width: "auto" }} value={day(project.startDate)} onChange={(e) => patch({ startDate: e.target.value })} /> au{" "}
-        <input type="date" style={{ width: "auto" }} value={day(project.endDate)} onChange={(e) => patch({ endDate: e.target.value })} />
-      </p>
-      <div className="description">
-        <Editable value={project.description} multiline placeholder="Ajouter une description…" onSave={(v) => patch({ description: v })} />
-      </div>
+      <header className="sheet-header">
+        <h1>
+          <Editable value={project.name} onSave={(v) => patch({ name: v })} />
+        </h1>
+        <div className="sheet-meta">
+          <span>
+            Du <input type="date" className="inline-date" value={day(project.startDate)} onChange={(e) => patch({ startDate: e.target.value })} /> au{" "}
+            <input type="date" className="inline-date" value={day(project.endDate)} onChange={(e) => patch({ endDate: e.target.value })} />
+          </span>
+        </div>
+        <div className="sheet-description">
+          <Editable value={project.description} multiline placeholder="Ajouter une mini description…" onSave={(v) => patch({ description: v })} />
+        </div>
+      </header>
 
       <div className="sheet-grid">
         <div className="sheet-main">

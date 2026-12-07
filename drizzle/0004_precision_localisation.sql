@@ -1,0 +1,2 @@
+ALTER TABLE `farms` ADD `geo_precision` enum('adresse','rue','lieu-dit','commune','departement');--> statement-breakpoint
+ALTER TABLE `persons` ADD `geo_precision` enum('adresse','rue','lieu-dit','commune','departement');

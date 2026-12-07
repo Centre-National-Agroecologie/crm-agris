@@ -18,8 +18,9 @@ import {
   tags,
   type Farm,
 } from "@/db/schema";
+import { syncPersonLocations } from "./person-location";
 import { recordEvent } from "./history";
-import { candidatePairs, type FarmFingerprint } from "./dedup-rules";
+import { candidatePairs, isApproxPrecision, type FarmFingerprint } from "./dedup-rules";
 
 /** Empreintes (nom, GPS, téléphones et emails de la ferme et de ses contacts) de toutes les fermes actives */
 export async function loadFarmFingerprints(): Promise<FarmFingerprint[]> {
@@ -29,10 +30,14 @@ export async function loadFarmFingerprints(): Promise<FarmFingerprint[]> {
       name: farms.name,
       lat: farms.lat,
       lng: farms.lng,
+      department: farms.department,
+      geoPrecision: farms.geoPrecision,
       farmPhone: farms.phone,
       farmEmail: farms.email,
       phone: persons.phone,
       email: persons.email,
+      firstName: persons.firstName,
+      lastName: persons.lastName,
     })
     .from(farms)
     .leftJoin(farmContacts, eq(farmContacts.farmId, farms.id))
@@ -41,7 +46,18 @@ export async function loadFarmFingerprints(): Promise<FarmFingerprint[]> {
   const byId = new Map<number, FarmFingerprint>();
   const add = (list: string[], v: string | null) => v && !list.includes(v) && list.push(v);
   for (const r of rows) {
-    const fp = byId.get(r.id) ?? { id: r.id, name: r.name, lat: r.lat, lng: r.lng, phones: [], emails: [] };
+    const fp: FarmFingerprint = byId.get(r.id) ?? {
+      id: r.id,
+      name: r.name,
+      lat: r.lat,
+      lng: r.lng,
+      department: r.department,
+      approxPoint: isApproxPrecision(r.geoPrecision),
+      phones: [],
+      emails: [],
+      contacts: [],
+    };
+    if (r.lastName) fp.contacts!.push({ firstName: r.firstName, lastName: r.lastName });
     add(fp.phones, r.farmPhone);
     add(fp.phones, r.phone);
     add(fp.emails, r.farmEmail);
@@ -117,7 +133,7 @@ export async function dismissDuplicate(idA: number, idB: number, ctx: Ctx) {
   });
 }
 
-export const MERGEABLE_FIELDS = ["name", "description", "address", "postalCode", "city", "department", "inseeCode", "lat", "lng", "sizeHa", "uth", "particularities", "email", "phone", "reviewNote", "sourcePersonId", "status", "statusReason"] as const satisfies readonly (keyof Farm)[];
+export const MERGEABLE_FIELDS = ["name", "description", "address", "postalCode", "city", "department", "inseeCode", "lat", "lng", "sizeHa", "uth", "particularities", "equipment", "email", "phone", "reviewNote", "sourcePersonId", "status", "statusReason"] as const satisfies readonly (keyof Farm)[];
 export type MergeChoices = Partial<Record<(typeof MERGEABLE_FIELDS)[number], "keep" | "other">>;
 
 /**
@@ -140,6 +156,9 @@ export async function mergeFarms(keepId: number, removeId: number, choices: Merg
       if (choice === "other") (update as Record<string, unknown>)[field] = other[field];
     }
     if (Object.keys(update).length) await tx.update(farms).set(update).where(eq(farms.id, keepId));
+
+    // Contacts des deux fermes : leur point par défaut (celui de leur ferme) est recalculé après la fusion
+    const contactIds = (await tx.select({ id: farmContacts.personId }).from(farmContacts).where(inArray(farmContacts.farmId, [keepId, removeId]))).map((r) => r.id);
 
     // Tables de liaison : on réaffecte en ignorant les doublons de clé primaire
     for (const table of [farmContacts, farmTags, farmStructures, projectFarms, advisorFarms]) {
@@ -164,5 +183,6 @@ export async function mergeFarms(keepId: number, removeId: number, choices: Merg
       },
       tx,
     );
+    await syncPersonLocations(contactIds, tx);
   });
 }

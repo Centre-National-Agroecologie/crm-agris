@@ -21,7 +21,13 @@ import {
   linkKinds,
 } from "@/db/schema";
 import { diff, listEvents, recordEvent } from "./history";
+import { containsTerm, historyMatch, matchExcerpts, type SearchMatch } from "./text-search";
 import { departmentFromPostalCode, emptyToNull, normalizeEmail, normalizePhone, strictEmail, strictPhone } from "./normalize";
+import { bboxSchema } from "./bbox";
+import { refreshMissingPreviews, withPreviews } from "./link-preview";
+import { geoPrecisions } from "./geo-rules";
+import { completeLocation } from "./geocode";
+import { syncFarmContactsLocation, syncPersonLocations } from "./person-location";
 import { isSamePerson } from "./person-rules";
 import { findOrCreateProject } from "./projects";
 import { findOrCreateStructure, structureRef } from "./structures";
@@ -38,6 +44,8 @@ export const farmSearchSchema = z.object({
   advisorId: z.coerce.number().int().optional(),
   /** La ferme participe à l'un de ces projets */
   projectIds: z.array(z.coerce.number().int()).default([]),
+  /** Ferme localisée dans cette zone de la carte (sud,ouest,nord,est) */
+  bbox: bboxSchema.optional(),
   includeInactive: z.coerce.boolean().default(false),
   /** Uniquement les fiches marquées « à vérifier » */
   toReview: z.coerce.boolean().default(false),
@@ -66,13 +74,17 @@ function buildWhere(f: z.output<typeof farmSearchSchema>): SQL | undefined {
         like(farms.name, term),
         like(farms.city, term),
         like(farms.description, term),
+        like(farms.particularities, term),
+        like(farms.equipment, term),
         like(farms.email, term),
         phone ? eq(farms.phone, phone) : undefined,
         inArray(farms.id, personMatch),
+        inArray(farms.id, historyMatch("farm", term)),
       ),
     );
   }
   if (f.departments.length) conds.push(inArray(farms.department, f.departments));
+  if (f.bbox) conds.push(sql`${farms.lat} between ${f.bbox.south} and ${f.bbox.north} and ${farms.lng} between ${f.bbox.west} and ${f.bbox.east}`);
   if (f.toReview) conds.push(sql`${farms.reviewNote} is not null`);
   if (f.tagIds.length) {
     // La ferme doit avoir TOUS les tags sélectionnés
@@ -123,8 +135,12 @@ export async function searchFarms(input: FarmSearch) {
       name: farms.name,
       city: farms.city,
       department: farms.department,
+      description: farms.description,
+      particularities: farms.particularities,
+      equipment: farms.equipment,
       lat: farms.lat,
       lng: farms.lng,
+      geoPrecision: farms.geoPrecision,
       status: farms.status,
       reviewNote: farms.reviewNote,
     })
@@ -148,18 +164,34 @@ export async function searchFarms(input: FarmSearch) {
           .select({ farmId: farmTags.farmId, id: tags.id, name: tags.name, category: tags.category })
           .from(farmTags)
           .innerJoin(tags, eq(tags.id, farmTags.tagId))
-          .where(and(inArray(farmTags.farmId, ids), eq(tags.category, "atelier")))
+          .where(inArray(farmTags.farmId, ids))
+          .orderBy(asc(tags.name))
       : [],
     db.select({ total: sql<number>`count(*)` }).from(farms).where(where),
   ]);
+  // Fermes trouvées par un nom d'agriculteur : la raison est déjà visible
+  const byContact = new Set(contactRows.filter((c) => f.q && containsTerm([c.firstName, c.lastName], f.q)).map((c) => c.farmId));
+  const excerpts = f.q
+    ? await matchExcerpts("farm", rows.filter((r) => !byContact.has(r.id)), f.q, {
+        visible: (r) => [r.name, r.city, r.description],
+        hidden: [
+          { label: "Parc matériel", get: (r) => r.equipment },
+          { label: "Particularités", get: (r) => r.particularities },
+        ],
+      })
+    : new Map<number, SearchMatch>();
 
-  const items = rows.map((r) => ({
+  const items = rows.map(({ particularities: _p, equipment: _e, ...r }) => ({
     ...r,
+    /** Pourquoi la ferme correspond, quand ce n'est pas visible (particularités, historique) */
+    match: excerpts.get(r.id) ?? null,
     contacts: contactRows
       .filter((c) => c.farmId === r.id)
       .sort((a, b) => Number(b.isPrimary) - Number(a.isPrimary))
       .map((c) => [c.firstName, c.lastName].filter(Boolean).join(" ")),
-    ateliers: tagRows.filter((t) => t.farmId === r.id).map((t) => t.name),
+    ateliers: tagRows.filter((t) => t.farmId === r.id && t.category === "atelier").map((t) => t.name),
+    /** Tous les tags (ateliers, cultures, leviers…), pour l'affichage en cartes et le filtrage par clic */
+    tags: tagRows.filter((t) => t.farmId === r.id).map(({ id, name, category }) => ({ id, name, category })),
   }));
 
   return { items, total: Number(total), nextOffset: f.offset + rows.length < Number(total) ? f.offset + rows.length : null };
@@ -228,8 +260,11 @@ export async function getFarm(id: number) {
     },
   });
   if (!farm) return null;
+  // Aperçus des liens : calculés une fois puis gardés en base ; on complète ceux qui manquent
+  const refreshed = await refreshMissingPreviews(farm.links);
+  const links = refreshed.length ? await db.select().from(farmLinks).where(eq(farmLinks.farmId, id)).orderBy(asc(farmLinks.id)) : farm.links;
   const history = await listEvents({ type: "farm", id });
-  return { ...farm, history };
+  return { ...farm, links, history };
 }
 
 // ---------------------------------------------------------------------------
@@ -246,6 +281,8 @@ export const personInput = z.object({
   lastName: z.string().trim().min(1),
   phone: z.string().optional(),
   email: z.string().optional(),
+  /** Coche « Agriculteur » sur la fiche de la personne (jamais déduit du simple rattachement à une ferme) */
+  isFarmer: z.boolean().optional(),
 });
 
 export const farmCreateSchema = z.object({
@@ -255,11 +292,24 @@ export const farmCreateSchema = z.object({
   postalCode: z.string().optional(),
   city: z.string().optional(),
   inseeCode: z.string().optional(),
+  /** Point GPS ; s'il manque, il est calculé à partir de l'adresse, même partielle (commune, département) */
   lat: z.number().optional(),
   lng: z.number().optional(),
+  /** Précision du point fourni (résultat de geocode_address) ; sans valeur, le point est considéré précis */
+  geoPrecision: z.enum(geoPrecisions).optional(),
   sizeHa: z.number().optional(),
   uth: z.number().optional(),
   particularities: z.string().optional(),
+  /**
+   * Parc matériel : texte libre, un matériel par ligne, avec marque, modèle et précisions tels qu'ils sont cités
+   * (« Semoir Amazone Condor 12 m à dents, en copropriété »), pour retrouver les fermes ayant un matériel précis.
+   */
+  equipment: z
+    .string()
+    .optional()
+    .describe(
+      "Parc matériel, texte libre : un matériel par ligne, tel qu'il est cité dans la source (marque, modèle, largeur, en propre/CUMA/copropriété), ex. « Semoir Amazone Condor 12 m à dents (copropriété) ». Ne pas ramener à un nom générique.",
+    ),
   /** Email / téléphone propres à la ferme (ex. email du GAEC), distincts de ceux des contacts */
   email: z.string().optional(),
   phone: z.string().optional(),
@@ -276,7 +326,8 @@ export const farmCreateSchema = z.object({
   occurredAt: isoDate.optional(),
   /** Tags existants (ids) ou nouveaux (catégorie + nom) */
   tags: z.array(z.union([z.number().int(), z.object({ category: z.enum(tagCategories), name: z.string().trim().min(1) })])).default([]),
-  links: z.array(z.object({ url: z.url(), label: z.string().optional(), kind: z.enum(linkKinds).default("other") })).default([]),
+  /** Liens : le type est déduit de l'URL s'il n'est pas donné ; titre, description et illustration sont lus sur la page */
+  links: z.array(z.object({ url: z.url(), label: z.string().optional(), kind: z.enum(linkKinds).optional() })).default([]),
   structureIds: z.array(z.number().int()).default([]),
   /** Projets existants (ids) ou à créer (noms) */
   projects: z.array(z.union([z.number().int(), z.string().trim().min(1)])).default([]),
@@ -284,10 +335,10 @@ export const farmCreateSchema = z.object({
 export type FarmCreate = z.input<typeof farmCreateSchema>;
 
 export async function upsertPerson(q: Executor, p: z.output<typeof personInput> & { isAdvisor?: boolean }, authorId: number | null): Promise<number> {
-  if (p.id) return p.id;
-  const existing = await findSamePerson(p, q);
+  const existing = p.id ?? (await findSamePerson(p, q));
   if (existing) {
-    if (p.isAdvisor) await q.update(persons).set({ isAdvisor: true }).where(eq(persons.id, existing));
+    // Rôles ajoutés seulement s'ils sont indiqués explicitement (jamais retirés ici)
+    if (p.isAdvisor || p.isFarmer) await q.update(persons).set({ ...(p.isAdvisor ? { isAdvisor: true } : {}), ...(p.isFarmer ? { isFarmer: true } : {}) }).where(eq(persons.id, existing));
     return existing;
   }
   const [res] = await q.insert(persons).values({
@@ -296,6 +347,7 @@ export async function upsertPerson(q: Executor, p: z.output<typeof personInput> 
     phone: normalizePhone(p.phone),
     email: normalizeEmail(p.email),
     isAdvisor: p.isAdvisor ?? false,
+    isFarmer: p.isFarmer ?? false,
     createdBy: authorId,
   });
   return res.insertId;
@@ -308,8 +360,14 @@ export async function upsertTag(t: number | { category: (typeof tagCategories)[n
   return row!.id;
 }
 
+/** Liens prêts à enregistrer : type déduit de l'URL et aperçu (cache ou lecture de la page, hors transaction) */
+
 export async function createFarm(input: FarmCreate, ctx: { authorId: number | null; origin?: string }) {
   const data = farmCreateSchema.parse(input);
+  const location = { department: departmentFromPostalCode(data.postalCode) ?? data.department, lat: data.lat, lng: data.lng, geoPrecision: data.geoPrecision ?? null };
+  // Hors transaction : appel réseau au géocodeur
+  Object.assign(location, await completeLocation(null, { ...data, ...location }));
+  const links = await withPreviews(data.links);
   return db.transaction(async (tx) => {
     const sourcePersonId = data.source ? await upsertPerson(tx, data.source, ctx.authorId) : null;
     const [res] = await tx.insert(farms).values({
@@ -319,12 +377,11 @@ export async function createFarm(input: FarmCreate, ctx: { authorId: number | nu
       postalCode: data.postalCode,
       city: data.city,
       inseeCode: data.inseeCode,
-      department: departmentFromPostalCode(data.postalCode) ?? data.department,
-      lat: data.lat,
-      lng: data.lng,
+      ...location,
       sizeHa: data.sizeHa,
       uth: data.uth,
       particularities: data.particularities,
+      equipment: data.equipment,
       email: normalizeEmail(data.email),
       phone: normalizePhone(data.phone),
       reviewNote: data.reviewNote || null,
@@ -339,13 +396,15 @@ export async function createFarm(input: FarmCreate, ctx: { authorId: number | nu
       contactIds.push(personId);
       await tx.insert(farmContacts).values({ farmId, personId, isPrimary: i === 0 });
     }
+    // Contacts sans localisation propre : placés sur la ferme
+    await syncPersonLocations(contactIds, tx);
     if (sourcePersonId && data.source?.isAdvisor) {
       await tx.insert(advisorFarms).values({ advisorId: sourcePersonId, farmId }).onDuplicateKeyUpdate({ set: { farmId } });
     }
     for (const t of data.tags) {
       await tx.insert(farmTags).values({ farmId, tagId: await upsertTag(t, tx) }).onDuplicateKeyUpdate({ set: { farmId } });
     }
-    if (data.links.length) await tx.insert(farmLinks).values(data.links.map((l) => ({ ...l, farmId })));
+    if (links.length) await tx.insert(farmLinks).values(links.map((l) => ({ ...l, farmId })));
     if (data.structureIds.length) await tx.insert(farmStructures).values(data.structureIds.map((structureId) => ({ farmId, structureId })));
     for (const p of data.projects) {
       await tx.insert(projectFarms).values({ farmId, projectId: await findOrCreateProject(p, tx) }).onDuplicateKeyUpdate({ set: { farmId } });
@@ -403,7 +462,7 @@ export { projects, structures };
 // ---------------------------------------------------------------------------
 
 export const farmUpdateSchema = farmCreateSchema
-  .pick({ name: true, description: true, address: true, postalCode: true, city: true, inseeCode: true, department: true, lat: true, lng: true, sizeHa: true, uth: true, particularities: true, email: true, phone: true })
+  .pick({ name: true, description: true, address: true, postalCode: true, city: true, inseeCode: true, department: true, lat: true, lng: true, geoPrecision: true, sizeHa: true, uth: true, particularities: true, equipment: true, email: true, phone: true })
   .partial()
   .extend({
     // null efface la valeur
@@ -411,6 +470,7 @@ export const farmUpdateSchema = farmCreateSchema
     uth: z.number().nullable().optional(),
     lat: z.number().nullable().optional(),
     lng: z.number().nullable().optional(),
+    geoPrecision: z.enum(geoPrecisions).nullable().optional(),
     status: z.enum(["active", "do_not_contact"]).optional(),
     statusReason: z.string().optional(),
     /** Motif de vérification ; chaîne vide pour indiquer que la fiche est vérifiée */
@@ -429,32 +489,38 @@ export type FarmUpdate = z.input<typeof farmUpdateSchema>;
 
 export async function updateFarm(id: number, input: FarmUpdate, ctx: { authorId: number | null; origin?: string; note?: string }) {
   const { addTags, removeTagIds, addLinks, removeLinkIds, addProjects, removeProjectIds, addStructures, removeStructureIds, ...fields } = farmUpdateSchema.parse(input);
+  const values = {
+    ...emptyToNull(fields),
+    ...(fields.postalCode !== undefined ? { department: departmentFromPostalCode(fields.postalCode) ?? fields.department } : {}),
+    ...(fields.email !== undefined ? { email: strictEmail(fields.email) } : {}),
+    ...(fields.phone !== undefined ? { phone: strictPhone(fields.phone) } : {}),
+    ...(fields.reviewNote !== undefined ? { reviewNote: fields.reviewNote || null } : {}),
+  };
+  // Point recalculé si absent ou si l'adresse change (hors transaction : appel réseau au géocodeur)
+  const [current] = await db.select().from(farms).where(eq(farms.id, id));
+  if (current) Object.assign(values, await completeLocation(current, values));
+  const newLinks = await withPreviews(addLinks ?? []);
   return db.transaction(async (tx) => {
     const [before] = await tx.select().from(farms).where(eq(farms.id, id));
     if (!before) throw new Error(`Ferme #${id} introuvable`);
-    const values = {
-      ...emptyToNull(fields),
-      ...(fields.postalCode !== undefined ? { department: departmentFromPostalCode(fields.postalCode) ?? fields.department } : {}),
-      ...(fields.email !== undefined ? { email: strictEmail(fields.email) } : {}),
-      ...(fields.phone !== undefined ? { phone: strictPhone(fields.phone) } : {}),
-      ...(fields.reviewNote !== undefined ? { reviewNote: fields.reviewNote || null } : {}),
-    };
     const changes = diff(before, values);
     if (Object.keys(changes).length) await tx.update(farms).set(values).where(eq(farms.id, id));
+    // Ferme déplacée : ses contacts placés sur elle suivent
+    if (changes.lat || changes.lng) await syncFarmContactsLocation([id], tx);
     const addedTagIds: number[] = [];
     for (const t of addTags ?? []) {
       const tagId = await upsertTag(t, tx);
       addedTagIds.push(tagId);
       await tx.insert(farmTags).values({ farmId: id, tagId }).onDuplicateKeyUpdate({ set: { farmId: id } });
     }
-    if (addLinks?.length) await tx.insert(farmLinks).values(addLinks.map((l) => ({ ...l, farmId: id })));
+    if (newLinks.length) await tx.insert(farmLinks).values(newLinks.map((l) => ({ ...l, farmId: id })));
     for (const p of addProjects ?? []) {
       await tx.insert(projectFarms).values({ farmId: id, projectId: await findOrCreateProject(p, tx) }).onDuplicateKeyUpdate({ set: { farmId: id } });
     }
     if (removeTagIds?.length) await tx.delete(farmTags).where(and(eq(farmTags.farmId, id), inArray(farmTags.tagId, removeTagIds)));
     // Liens supprimés : on garde leur URL dans l'historique
     const removedLinks = removeLinkIds?.length
-      ? await tx.select({ url: farmLinks.url, label: farmLinks.label }).from(farmLinks).where(and(eq(farmLinks.farmId, id), inArray(farmLinks.id, removeLinkIds)))
+      ? await tx.select({ url: farmLinks.url, title: farmLinks.title }).from(farmLinks).where(and(eq(farmLinks.farmId, id), inArray(farmLinks.id, removeLinkIds)))
       : [];
     if (removedLinks.length) await tx.delete(farmLinks).where(and(eq(farmLinks.farmId, id), inArray(farmLinks.id, removeLinkIds!)));
     if (removeProjectIds?.length) await tx.delete(projectFarms).where(and(eq(projectFarms.farmId, id), inArray(projectFarms.projectId, removeProjectIds)));

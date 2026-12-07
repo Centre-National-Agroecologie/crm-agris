@@ -2,12 +2,14 @@
  * Fiche ferme modifiable sur place : chaque champ s'enregistre seul (clic, saisie, Entrée),
  * chaque modification est tracée dans l'historique, puis la fiche est rechargée.
  */
+import { precisionWarning } from "@/lib/geo-rules";
 import { useState } from "react";
 import type { getFarm } from "@/lib/farms";
 import { formatPhone } from "@/lib/normalize";
 import FarmMap from "./FarmMap";
+import { LinksEditor, SheetPhoto } from "./LinkCard";
 import { api, Autocomplete, Chip, Editable } from "./inputs";
-import { AddPerson, HistoryPanel, StatusPanel, fullName, searchJson } from "./shared";
+import { AddPerson, HistoryPanel, Icon, StatusPanel, fullName, searchJson } from "./shared";
 
 type Farm = NonNullable<Awaited<ReturnType<typeof getFarm>>>;
 type FarmPatch = Record<string, unknown> & { note?: string };
@@ -19,15 +21,8 @@ const TAG_CATEGORIES = [
   ["culture", "Cultures"],
   ["elevage", "Élevages"],
   ["levier", "Caractéristiques et leviers"],
-  ["materiel", "Parc matériel"],
   ["sol", "Sol"],
-] as const;
-const LINK_KINDS = [
-  ["triple_performance", "Triple Performance"],
-  ["website", "Site de la ferme"],
-  ["article", "Article"],
-  ["video", "Vidéo"],
-  ["other", "Autre"],
+  ["label", "Labels et cahiers des charges"],
 ] as const;
 
 const toNumber = (v: string) => (v.trim() === "" ? null : Number(v.replace(",", ".")));
@@ -35,7 +30,6 @@ const toNumber = (v: string) => (v.trim() === "" ? null : Number(v.replace(",", 
 export default function FarmSheet({ initial }: { initial: Farm }) {
   const [farm, setFarm] = useState(initial);
   const [error, setError] = useState<string | null>(null);
-  const [newLink, setNewLink] = useState({ url: "", label: "", kind: "other" });
 
   const reload = async () => setFarm(await api<Farm>(`/api/farms/${farm.id}`, "GET"));
   /** Toute modification passe par ici : enregistrement, puis rechargement de la fiche (et de l'historique) */
@@ -68,10 +62,29 @@ export default function FarmSheet({ initial }: { initial: Farm }) {
     <div className="farm-sheet">
       {error && <p className="error">{error}</p>}
 
-      <h1>
-        <Editable value={farm.name} onSave={field("name")} />
-        {!active && <span className="badge-danger"> · ne plus solliciter{farm.statusReason && ` (${farm.statusReason})`}</span>}
-      </h1>
+      <header className="sheet-header">
+        <SheetPhoto links={farm.links} />
+        <h1>
+          <Editable value={farm.name} onSave={field("name")} />
+        </h1>
+        <div className="sheet-meta">
+          {(farm.city || farm.department) && (
+            <span>
+              <Icon name="pin" /> {[farm.city, farm.department && `(${farm.department})`].filter(Boolean).join(" ")}
+            </span>
+          )}
+          {farm.sizeHa != null && <span>{farm.sizeHa} ha</span>}
+          {[...tagsOf("atelier"), ...tagsOf("label")].map((t) => (
+            <span key={t.id} className="chip primary static">
+              {t.name}
+            </span>
+          ))}
+          {!active && <span className="pill danger">Ne plus solliciter{farm.statusReason && ` · ${farm.statusReason}`}</span>}
+        </div>
+        <div className="sheet-description">
+          <Editable value={farm.description} onSave={field("description")} multiline placeholder="Ajouter une mini description…" />
+        </div>
+      </header>
 
       {farm.reviewNote ? (
         <div className="review">
@@ -81,10 +94,6 @@ export default function FarmSheet({ initial }: { initial: Farm }) {
           </button>
         </div>
       ) : null}
-
-      <div className="description">
-        <Editable value={farm.description} onSave={field("description")} multiline placeholder="Ajouter une mini description…" />
-      </div>
 
       <div className="sheet-grid">
         <div className="sheet-main">
@@ -98,16 +107,16 @@ export default function FarmSheet({ initial }: { initial: Farm }) {
                       <Editable value={p.firstName} placeholder="Prénom" onSave={(v) => patchPerson(p.id, { firstName: v })} />{" "}
                       <strong>
                         <Editable value={p.lastName} onSave={(v) => patchPerson(p.id, { lastName: v })} />
-                      </strong>{" "}
-                      <a href={`/personnes/${p.id}`} title="Fiche de la personne">
-                        ↗
-                      </a>
+                      </strong>
                     </td>
                     <td>
                       <Editable value={p.phone} type="tel" placeholder="Téléphone" display={formatPhone(p.phone)} onSave={(v) => patchPerson(p.id, { phone: v })} />
                     </td>
                     <td>
                       <Editable value={p.email} type="email" placeholder="Email" onSave={(v) => patchPerson(p.id, { email: v })} />
+                    </td>
+                    <td className="see-sheet">
+                      <a href={`/personnes/${p.id}`}>Voir la fiche</a>
                     </td>
                     <td className="actions">
                       <button type="button" className="chip-remove" title="Retirer de la ferme" onClick={() => removePerson("contact", p.id, fullName(p))}>
@@ -169,6 +178,11 @@ export default function FarmSheet({ initial }: { initial: Farm }) {
               {[farm.address, farm.postalCode, farm.city].filter(Boolean).join(" ") || <span className="muted">inconnue</span>}
               {farm.department && <span className="muted"> ({farm.department})</span>}
             </p>
+            {precisionWarning(farm.geoPrecision) && (
+              <p className="muted geo-warning">
+                {precisionWarning(farm.geoPrecision)}. Suffisant pour la recherche par la carte ; adresse à préciser lors d'un contact.
+              </p>
+            )}
             <Autocomplete<Geo>
               placeholder="Changer l'adresse (recherche)…"
               minChars={5}
@@ -182,18 +196,19 @@ export default function FarmSheet({ initial }: { initial: Farm }) {
                   inseeCode: g.inseeCode,
                   lat: g.lat,
                   lng: g.lng,
+                  geoPrecision: g.precision,
                   note: g.warning ? `Adresse : ${g.warning}` : undefined,
                 })
               }
             />
             <div className="grid">
               <div>
-                <label>Taille (ha)</label>
-                <Editable value={farm.sizeHa} type="number" placeholder="—" onSave={numberField("sizeHa")} />
+                <label>Surface (ha)</label>
+                <Editable boxed value={farm.sizeHa} type="number" placeholder="—" onSave={numberField("sizeHa")} />
               </div>
               <div>
                 <label>UTH</label>
-                <Editable value={farm.uth} type="number" placeholder="—" onSave={numberField("uth")} />
+                <Editable boxed value={farm.uth} type="number" placeholder="—" onSave={numberField("uth")} />
               </div>
             </div>
             {TAG_CATEGORIES.map(([cat, label]) => (
@@ -214,45 +229,24 @@ export default function FarmSheet({ initial }: { initial: Farm }) {
               </div>
             ))}
             <div>
+              <label>Parc matériel</label>
+              <Editable
+                boxed
+                value={farm.equipment}
+                multiline
+                placeholder="Un matériel par ligne, avec marque et modèle (ex. Semoir Amazone Condor 12 m)…"
+                onSave={field("equipment")}
+              />
+            </div>
+            <div>
               <label>Particularités</label>
-              <Editable value={farm.particularities} multiline placeholder="—" onSave={field("particularities")} />
+              <Editable boxed value={farm.particularities} multiline placeholder="Ajouter des particularités…" onSave={field("particularities")} />
             </div>
           </section>
 
           <section className="card">
             <h3>Liens et projets</h3>
-            <ul>
-              {farm.links.map((l) => (
-                <li key={l.id}>
-                  <a href={l.url} target="_blank" rel="noopener">
-                    {l.label ?? l.url}
-                  </a>{" "}
-                  <span className="muted">({LINK_KINDS.find(([k]) => k === l.kind)?.[1]})</span>{" "}
-                  <button type="button" className="chip-remove" title="Supprimer le lien" onClick={() => patch({ removeLinkIds: [l.id] })}>
-                    ×
-                  </button>
-                </li>
-              ))}
-            </ul>
-            <form
-              className="inline-form"
-              onSubmit={async (e) => {
-                e.preventDefault();
-                await patch({ addLinks: [{ url: newLink.url, label: newLink.label || undefined, kind: newLink.kind }] });
-                setNewLink({ url: "", label: "", kind: "other" });
-              }}
-            >
-              <input type="url" required placeholder="https://…" value={newLink.url} onChange={(e) => setNewLink({ ...newLink, url: e.target.value })} />
-              <input placeholder="Libellé" value={newLink.label} onChange={(e) => setNewLink({ ...newLink, label: e.target.value })} />
-              <select value={newLink.kind} onChange={(e) => setNewLink({ ...newLink, kind: e.target.value })}>
-                {LINK_KINDS.map(([k, l]) => (
-                  <option key={k} value={k}>
-                    {l}
-                  </option>
-                ))}
-              </select>
-              <button type="submit">Ajouter le lien</button>
-            </form>
+            <LinksEditor links={farm.links} onAdd={(url) => patch({ addLinks: [{ url }] })} onRemove={(id) => patch({ removeLinkIds: [id] })} />
 
             <h4>Projets</h4>
             <div>

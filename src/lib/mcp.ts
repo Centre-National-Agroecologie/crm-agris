@@ -16,7 +16,7 @@ import { geocode } from "./geocode";
 import { recordEvent } from "./history";
 import { historyKinds, historySubjectTypes } from "@/db/schema";
 import { createPerson, getPerson, linkPersonToFarm, personCreateSchema, personUpdateSchema, searchPersons, unlinkPersonFromFarm, updatePerson } from "./persons";
-import { searchAdvisors } from "./advisors";
+import { searchPersons as searchPeople } from "./person-search";
 import { createStructure, getStructure, searchStructures, structureCreateSchema, structureUpdateSchema, updateStructure } from "./structures";
 import { structureTypes } from "@/db/schema";
 import { createProject, getProject, projectUpdateSchema, searchProjects, updateProject } from "./projects";
@@ -28,24 +28,32 @@ import { dismissDuplicate, listDuplicateCandidates, MERGEABLE_FIELDS, mergeFarms
 const INSTRUCTIONS = `CRM des agriculteurs, conseillers et structures du Centre National d'Agroécologie.
 
 Modèle : une FERME (exploitation) a des CONTACTS (agriculteurs) et des CONSEILLERS en lien. Agriculteurs et conseillers
-sont des PERSONNES (même table ; un conseiller peut être agriculteur). Les ateliers (OTEX), cultures, leviers, matériel,
-élevages et sols sont des TAGS par catégorie. Toute écriture est tracée dans l'historique avec l'utilisateur.
+sont des PERSONNES (même table ; un conseiller peut être agriculteur). Les ateliers (OTEX), cultures, leviers,
+élevages, sols et labels sont des TAGS par catégorie. Le parc matériel n'est PAS un tag : c'est un texte libre (equipment). Toute écriture est tracée dans l'historique avec l'utilisateur.
 
 Règles :
 - Avant de créer une ferme ou une personne, chercher si elle existe (search_farms, search_persons par nom, email, téléphone).
   En cas de doute sur un doublon, demander à l'utilisateur plutôt que créer.
 - Réutiliser le vocabulaire existant : list_tags avant de créer un nouveau tag ; ne créer un tag que s'il n'existe pas d'équivalent.
+- Parc matériel (champ equipment de la ferme) : un matériel par ligne, au plus près de ce que dit la source, avec la
+  marque, le modèle et les précisions utiles (largeur, en propre / CUMA / copropriété), ex. « Semoir Amazone Condor 12 m
+  à dents (copropriété) », « Herse à paille Bugnot 9 m (CUMA) ». Ne pas généraliser (« Semoir », « Herse ») : on
+  cherche des fermes ayant un matériel très précis pour le documenter. update_farm remplace tout le texte : relire la
+  fiche (get_farm) et ajouter les nouvelles lignes à l'existant. Pour trouver un matériel : search_farms avec q.
 - Toujours remplir sourceNote (d'où vient l'information : fichier, mail, réunion, personne) et occurredAt si la date est connue.
-- Géocoder les adresses (geocode_address) et regarder "reliable", "precision" et "warning" de chaque résultat :
-  si reliable est false, ne pas utiliser le point ; si precision vaut "commune", le point est approximatif.
-  Si seul le département est connu, renseigner department sans lat/lng.
+- Localisation : toute fiche doit avoir un point, même approximatif, pour la recherche par la carte. Si lat/lng ne
+  sont pas fournis, le serveur les calcule à partir de ce qui est connu (adresse, commune, code postal, sinon chef-lieu
+  du département) et enregistre la précision (geoPrecision), affichée sur la fiche. Renseigner donc au moins
+  city/postalCode/department, même sans adresse exacte. Pour une adresse précise, geocode_address puis passer
+  lat/lng ET geoPrecision (= precision du résultat) ; si reliable est false, ne pas passer le point (le serveur
+  se rabat sur la commune ou le département). Un point approximatif ne justifie pas un reviewNote.
 - Ne jamais inventer de données (téléphone, email, nom de ferme) : laisser vide ce qui est inconnu.
-- Toute information supposée, déduite ou approximative (nom de ferme provisoire, nom déduit d'un email, point au centre
-  de la commune, lien supposé, orthographe incertaine) va dans reviewNote, qui marque la fiche « à vérifier ».
-  La description reste réservée à la présentation de la ferme.
+- Toute information supposée, déduite ou approximative (nom de ferme provisoire, nom déduit d'un email, lien supposé, orthographe incertaine) va dans reviewNote, qui marque la fiche « à vérifier ».
+  La description reste réservée à la présentation (de la ferme, de la personne, du projet, de la structure).
 - Coordonnées propres à la ferme (email ou téléphone du GAEC/de l'EARL) : champs email/phone de la ferme ; celles d'une
   personne : sur le contact. Plusieurs associés peuvent partager un email : ne le mettre que sur la ferme dans ce cas.
 - Pour les conseillers, renseigner la localisation (city, department, lat/lng) et les thématiques (tags) dans create_person.
+  Un agriculteur sans adresse propre est placé automatiquement au point de sa ferme (geoPrecision « ferme ») : inutile de recopier l'adresse de la ferme sur la personne.
 - Pour importer plusieurs fermes (fichier, liste), utiliser import_farms : d'abord en dryRun (défaut) pour présenter
   le plan et les doublons possibles à l'utilisateur, puis avec dryRun: false après validation.
 - Une ferme ou personne au statut do_not_contact ne doit pas être proposée pour une sollicitation.`;
@@ -74,11 +82,12 @@ export function buildMcpServer(user: User) {
     "search_farms",
     {
       description:
-        "Recherche multicritère de fermes (texte libre sur nom de ferme, commune, description, nom/email des agriculteurs ; filtres par tags et départements). Renvoie une page de résultats.",
+        "Recherche multicritère de fermes (texte libre, accents ignorés, sur nom de ferme, commune, description, parc matériel (ex. « Condor » ou « semoir Amazone »), particularités, historique des interactions et nom/email des agriculteurs ; filtres par tags et départements). Renvoie une page de résultats ; match donne l'extrait du parc matériel, des particularités ou de l'historique quand c'est là que le texte a été trouvé.",
       inputSchema: {
         q: z.string().optional(),
         tagIds: z.array(z.number().int()).optional().describe("La ferme doit avoir tous ces tags (voir list_tags)"),
         departments: z.array(z.string()).optional().describe('Codes département, ex. ["35", "2A"]'),
+        bbox: z.array(z.number()).length(4).optional().describe("Zone géographique [sud, ouest, nord, est] en degrés décimaux (lat/lng)"),
         missing: z.array(z.enum(["address", "gps", "phone", "email", "contact", "description"])).optional().describe("Fermes auxquelles il manque ces infos"),
         missingAny: z.boolean().optional().describe("Avec missing : il manque au moins une des infos (par défaut : toutes)"),
         toReview: z.boolean().optional().describe("Uniquement les fiches marquées à vérifier (reviewNote)"),
@@ -100,7 +109,7 @@ export function buildMcpServer(user: User) {
   server.registerTool(
     "list_tags",
     {
-      description: "Cherche dans les vocabulaires (ateliers/OTEX, cultures, leviers, matériel, élevages, sols) pour obtenir des ids de tags. Sans catégorie, cherche dans tous.",
+      description: "Cherche dans les vocabulaires (ateliers/OTEX, cultures, leviers, élevages, sols, labels et cahiers des charges) pour obtenir des ids de tags. Le parc matériel n'est pas un vocabulaire : texte libre equipment de la ferme. Sans catégorie, cherche dans tous.",
       inputSchema: { category: z.enum(tagCategories).optional(), q: z.string().default("") },
       annotations: { readOnlyHint: true },
     },
@@ -122,7 +131,7 @@ export function buildMcpServer(user: User) {
     "create_farm",
     {
       description:
-        "Crée une fiche ferme avec ses contacts. Vérifier d'abord avec search_farms qu'elle n'existe pas. Géocoder l'adresse avec geocode_address pour remplir lat/lng/postalCode/city. Indiquer dans sourceNote d'où vient l'information.",
+        "Crée une fiche ferme avec ses contacts. Vérifier d'abord avec search_farms qu'elle n'existe pas. Géocoder l'adresse avec geocode_address pour remplir lat/lng/geoPrecision/postalCode/city ; sans point, il est calculé à partir de la commune ou du département. Indiquer dans sourceNote d'où vient l'information.",
       inputSchema: farmCreateSchema.shape,
     },
     async (args) => {
@@ -135,7 +144,7 @@ export function buildMcpServer(user: User) {
     "update_farm",
     {
       description:
-        "Met à jour les champs d'une ferme ; ajoute ou retire des tags, liens, projets et structures. Une chaîne vide efface un champ (reviewNote vide = fiche vérifiée). La modification est tracée dans l'historique (note facultative).",
+        "Met à jour les champs d'une ferme ; ajoute ou retire des tags, liens, projets et structures. Une chaîne vide efface un champ (reviewNote vide = fiche vérifiée). Les champs texte (equipment, particularities…) sont remplacés en entier : pour compléter le parc matériel, reprendre le texte actuel (get_farm) et y ajouter les lignes. La modification est tracée dans l'historique (note facultative).",
       inputSchema: { id: z.number().int(), note: z.string().optional(), ...farmUpdateSchema.shape },
     },
     async ({ id, note, ...fields }) => json(await updateFarm(id, fields, { ...ctx, note })),
@@ -160,7 +169,7 @@ export function buildMcpServer(user: User) {
     "search_persons",
     {
       description:
-        "Cherche des personnes (agriculteurs et conseillers) par nom, prénom, email ou téléphone. Renvoie aussi leurs fermes (contact) et fermes suivies (conseiller).",
+        "Cherche des personnes (agriculteurs et conseillers) par nom, prénom, email, téléphone, fonction, présentation, notes ou historique des interactions (accents ignorés). Renvoie aussi leurs fermes (contact) et fermes suivies (conseiller) ; match donne l'extrait trouvé quand ce n'est ni le nom ni l'email.",
       inputSchema: {
         q: z.string().optional(),
         isAdvisor: z.boolean().optional().describe("true : conseillers uniquement"),
@@ -176,7 +185,7 @@ export function buildMcpServer(user: User) {
 
   server.registerTool(
     "get_person",
-    { description: "Fiche complète d'une personne : fermes, fermes suivies, structures, projets, historique.", inputSchema: { id: z.number().int() }, annotations: { readOnlyHint: true } },
+    { description: "Fiche complète d'une personne : fermes, fermes suivies, structures, liens, projets, historique.", inputSchema: { id: z.number().int() }, annotations: { readOnlyHint: true } },
     async ({ id }) => json((await getPerson(id)) ?? { error: `Personne #${id} introuvable` }),
   );
 
@@ -192,7 +201,7 @@ export function buildMcpServer(user: User) {
 
   server.registerTool(
     "update_person",
-    { description: "Met à jour une personne (coordonnées, statut do_not_contact, accord HubSpot…). Tracé dans l'historique.", inputSchema: { id: z.number().int(), note: z.string().optional(), ...personUpdateSchema.shape } },
+    { description: "Met à jour une personne (coordonnées, statut do_not_contact, accord HubSpot, liens…). Liens : addLinks [{url}] suffit (titre, illustration et type sont lus sur la page), ex. sa page Triple Performance « Utilisateur:Prénom_Nom ». Tracé dans l'historique.", inputSchema: { id: z.number().int(), note: z.string().optional(), ...personUpdateSchema.shape } },
     async ({ id, note, ...fields }) => json(await updatePerson(id, fields, { ...ctx, note })),
   );
 
@@ -268,13 +277,15 @@ export function buildMcpServer(user: User) {
     "search_advisors",
     {
       description:
-        "Recherche multicritère de conseillers : texte (nom, email, structure, commune), thématiques (tagIds), structures, départements (du conseiller OU d'une ferme qu'il suit), farmTagIds (suit au moins une ferme ayant tous ces tags, ex. maraîchage). Renvoie le nombre de fermes suivies et la date de dernière interaction.",
+        "Recherche multicritère de conseillers (ou d'agriculteurs avec roles: [\"farmer\"], ou des deux) : texte (nom, email, structure, commune), thématiques (tagIds), structures, départements (de la personne OU d'une ferme qu'elle suit ou dont elle est contact), farmTagIds (suit ou est contact d'au moins une ferme ayant tous ces tags, ex. maraîchage). Renvoie le nombre de fermes suivies, de fermes dont la personne est contact, et la date de dernière interaction.",
       inputSchema: {
+        roles: z.array(z.enum(["advisor", "farmer"])).optional().describe("Par défaut [\"advisor\"] ; [\"farmer\"] pour les agriculteurs, les deux pour toutes les personnes ayant l'un des rôles"),
         q: z.string().optional(),
         tagIds: z.array(z.number().int()).optional(),
         structureIds: z.array(z.number().int()).optional(),
         departments: z.array(z.string()).optional(),
         farmTagIds: z.array(z.number().int()).optional(),
+        bbox: z.array(z.number()).length(4).optional().describe("Zone géographique [sud, ouest, nord, est] en degrés décimaux (lat/lng)"),
         toReview: z.boolean().optional(),
         includeInactive: z.boolean().optional(),
         offset: z.number().int().optional(),
@@ -282,7 +293,7 @@ export function buildMcpServer(user: User) {
       },
       annotations: { readOnlyHint: true },
     },
-    async (args) => json(await searchAdvisors(args)),
+    async (args) => json(await searchPeople({ ...args, roles: args.roles ?? ["advisor"] })),
   );
 
   server.registerTool(
@@ -384,7 +395,7 @@ export function buildMcpServer(user: User) {
     "import_farms",
     {
       description:
-        "Import groupé de fermes (jusqu'à 500). Pour chaque fiche : recherche de doublons en base et dans le lot (téléphone, email, nom, GPS), contacts déjà connus, puis création. dryRun (défaut true) n'écrit rien et renvoie le plan à présenter à l'utilisateur ; relancer avec dryRun: false après validation. Les fiches ressemblant à une ferme existante sont ignorées sauf onDuplicate: \"create\" ; pour compléter une ferme existante, utiliser update_farm.",
+        "Import groupé de fermes (jusqu'à 500). Pour chaque fiche : recherche de doublons en base et dans le lot (téléphone, email, nom, GPS), contacts déjà connus, puis création. dryRun (défaut true) n'écrit rien et renvoie le plan à présenter à l'utilisateur ; relancer avec dryRun: false après validation. Les fiches ressemblant à une ferme existante ou à une fiche précédente du lot sont ignorées (le plan du dryRun est celui qui sera appliqué) ; onDuplicate: \"create\" force la création, pour tout le lot ou fiche par fiche (onDuplicate dans la fiche, après vérification d'un faux doublon). Un nom identique ne compte pas si le département diffère. Pour compléter une ferme existante, utiliser update_farm.",
       inputSchema: importSchema.shape,
     },
     async (args) => json(await importFarms(args, ctx)),

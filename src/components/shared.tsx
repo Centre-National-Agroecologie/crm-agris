@@ -1,5 +1,5 @@
 /** Éléments partagés par les fiches ferme, personne et structure. */
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { formatPhone } from "@/lib/normalize";
 import { api, Autocomplete } from "./inputs";
 
@@ -125,43 +125,153 @@ export function StatusPanel({
   what: string;
   onPatch: (body: Record<string, unknown>) => Promise<unknown>;
 }) {
+  // null : pas de saisie en cours ; chaîne : interrupteur « sollicitable » en cours de désactivation (raison demandée)
   const [reason, setReason] = useState<string | null>(null);
+  const active = status === "active";
   return (
     <section className="card">
       <h3>Statut</h3>
-      {status === "active" ? (
-        reason === null ? (
-          <button type="button" className="secondary" onClick={() => setReason("")}>
-            Ne plus solliciter {what}…
+      <Toggle
+        checked={active && reason === null}
+        label="Peut être sollicité"
+        hint={active ? `On peut proposer ${what} pour une sollicitation` : `Ne plus solliciter ${what}`}
+        onChange={(on) => (on ? (reason !== null ? setReason(null) : onPatch({ status: "active", statusReason: "", note: "De nouveau sollicitable" })) : setReason(""))}
+      />
+      {reason !== null && (
+        <form
+          className="inline-form toggle-reason"
+          onSubmit={async (e) => {
+            e.preventDefault();
+            await onPatch({ status: "do_not_contact", statusReason: reason, note: reason });
+            setReason(null);
+          }}
+        >
+          <input autoFocus required placeholder="Raison (refus, retraite…)" value={reason} onChange={(e) => setReason(e.target.value)} />
+          <button type="submit">Confirmer</button>
+          <button type="button" className="secondary" onClick={() => setReason(null)}>
+            Annuler
           </button>
-        ) : (
-          <form
-            className="inline-form"
-            onSubmit={async (e) => {
-              e.preventDefault();
-              await onPatch({ status: "do_not_contact", statusReason: reason, note: reason });
-              setReason(null);
-            }}
-          >
-            <input autoFocus required placeholder="Raison" value={reason} onChange={(e) => setReason(e.target.value)} />
-            <button type="submit">Confirmer</button>
-            <button type="button" className="secondary" onClick={() => setReason(null)}>
-              Annuler
-            </button>
-          </form>
-        )
-      ) : (
-        <button type="button" className="secondary" onClick={() => onPatch({ status: "active", statusReason: "", note: "De nouveau sollicitable" })}>
-          Réactiver (peut de nouveau être sollicité)
+        </form>
+      )}
+      <div className="status-row">
+        <span className="toggle-label">Vérification</span>
+        <Segmented
+          value={hasReviewNote ? "review" : "ok"}
+          options={[
+            ["review", "À vérifier"],
+            ["ok", "Vérifiée"],
+          ]}
+          onChange={(v) => onPatch(v === "review" ? { reviewNote: "À vérifier" } : { reviewNote: "", note: "Vérifié" })}
+        />
+      </div>
+    </section>
+  );
+}
+
+/** En-tête des pages de recherche : titre à gauche, export Excel (filtres en cours) et création à droite */
+export function SearchHeader({ title, exportHref, newHref, newLabel }: { title: string; exportHref: string; newHref: string; newLabel: string }) {
+  return (
+    <div className="page-header">
+      <h1>{title}</h1>
+      <div className="page-actions">
+        <a className="button secondary" href={exportHref}>
+          Export Excel
+        </a>
+        <a className="button" href={newHref}>
+          {newLabel}
+        </a>
+      </div>
+    </div>
+  );
+}
+
+/** Recherche plein texte au-dessus des résultats, avec le nombre de résultats en petit dessous */
+export function SearchBox({ value, onChange, placeholder, count }: { value: string; onChange: (q: string) => void; placeholder: string; count: string }) {
+  return (
+    <div className="search-box">
+      <input type="search" placeholder={placeholder} value={value} onChange={(e) => onChange(e.target.value)} />
+      <small className="muted">{count}</small>
+    </div>
+  );
+}
+
+/** Critère de recherche actif, affiché en badge au-dessus des résultats */
+export type ActiveFilter = { key: string; label: string; onRemove: () => void };
+
+/** Badges des critères cochés (un clic les retire) et « Tout effacer » quand il y en a plusieurs */
+export function ActiveFilters({ filters, onClear }: { filters: ActiveFilter[]; onClear: () => void }) {
+  if (!filters.length) return null;
+  return (
+    <div className="active-filters">
+      {filters.map((f) => (
+        <button key={f.key} type="button" className="active-filter" title="Retirer ce critère" onClick={f.onRemove}>
+          {f.label}
+          <span aria-hidden="true">×</span>
+        </button>
+      ))}
+      {filters.length > 1 && (
+        <button type="button" className="facet-clear" onClick={onClear}>
+          Tout effacer
         </button>
       )}
-      {!hasReviewNote && (
-        <p>
-          <button type="button" className="secondary" onClick={() => onPatch({ reviewNote: "À vérifier" })}>
-            Signaler « à vérifier »
-          </button>
-        </p>
-      )}
-    </section>
+    </div>
+  );
+}
+
+/** Libellés déjà vus (critère coché dont la valeur n'apparaît plus dans les facettes) */
+export function useLabels<K>() {
+  const ref = useRef(new Map<K, string>());
+  return {
+    remember: (key: K, label: string) => void ref.current.set(key, label),
+    get: (key: K, fallback: string) => ref.current.get(key) ?? fallback,
+  };
+}
+
+/** Bouton segmenté : choix exclusif entre quelques valeurs */
+export function Segmented<V extends string>({ value, options, onChange }: { value: V; options: [V, string][]; onChange: (v: V) => void }) {
+  return (
+    <div className="segmented" role="radiogroup">
+      {options.map(([v, label]) => (
+        <button key={v} type="button" role="radio" aria-checked={v === value} className={v === value ? `active seg-${v}` : `seg-${v}`} onClick={() => v !== value && onChange(v)}>
+          {label}
+        </button>
+      ))}
+    </div>
+  );
+}
+
+/** Interrupteur on/off (case à cocher stylée), avec libellé et explication */
+export function Toggle({ checked, label, hint, onChange }: { checked: boolean; label: string; hint?: string; onChange: (on: boolean) => void }) {
+  return (
+    <label className="toggle">
+      <input type="checkbox" role="switch" checked={checked} onChange={(e) => onChange(e.target.checked)} />
+      <span className="toggle-track" aria-hidden="true" />
+      <span className="toggle-text">
+        <span className="toggle-label">{label}</span>
+        {hint && <span className="toggle-hint">{hint}</span>}
+      </span>
+    </label>
+  );
+}
+
+const ICONS = {
+  pin: "M12 21s-7-6.1-7-11.5a7 7 0 0 1 14 0C19 14.9 12 21 12 21zm0-9a2.5 2.5 0 1 0 0-5 2.5 2.5 0 0 0 0 5z",
+  user: "M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8zm-7 9a7 7 0 0 1 14 0z",
+  mail: "M3 5h18v14H3zm0 1 9 7 9-7",
+  phone: "M5 3h4l2 5-2.5 1.5a11 11 0 0 0 6 6L16 13l5 2v4a2 2 0 0 1-2 2A16 16 0 0 1 3 5a2 2 0 0 1 2-2z",
+  farm: "M3 21V10l9-6 9 6v11h-6v-6H9v6z",
+  clock: "M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18zm0-14v5l3 2",
+  trash: "M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3",
+  link: "M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1",
+  play: "M8 5v14l11-7z",
+};
+
+/** Petite icône en ligne (trait, couleur du texte) */
+export function Icon({ name }: { name: keyof typeof ICONS }) {
+  const filled = name === "pin" || name === "user" || name === "farm" || name === "play";
+  return (
+    <svg className="icon" viewBox="0 0 24 24" aria-hidden="true" fill={filled ? "currentColor" : "none"} stroke={filled ? "none" : "currentColor"} strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+      <path d={ICONS[name]} fillRule="evenodd" />
+    </svg>
   );
 }

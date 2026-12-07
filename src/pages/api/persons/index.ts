@@ -9,7 +9,7 @@ import { createPerson } from "@/lib/persons";
 export const GET: APIRoute = async ({ url }) => {
   const q = `%${url.searchParams.get("q") ?? ""}%`;
   const rows = await db
-    .select({ id: persons.id, firstName: persons.firstName, lastName: persons.lastName, email: persons.email, phone: persons.phone, isAdvisor: persons.isAdvisor })
+    .select({ id: persons.id, firstName: persons.firstName, lastName: persons.lastName, email: persons.email, phone: persons.phone, isAdvisor: persons.isAdvisor, isFarmer: persons.isFarmer })
     .from(persons)
     .where(or(like(persons.lastName, q), like(persons.firstName, q), like(persons.email, q)))
     .orderBy(asc(persons.lastName))

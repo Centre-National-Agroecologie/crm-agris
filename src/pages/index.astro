@@ -5,9 +5,10 @@ import { db } from "@/db";
 import { farms, persons, structures } from "@/db/schema";
 
 const count = async (q: Promise<{ n: number }[]>) => Number((await q)[0]?.n ?? 0);
-const [nbFarms, nbAdvisors, nbStructures] = await Promise.all([
+const [nbFarms, nbAdvisors, nbFarmers, nbStructures] = await Promise.all([
   count(db.select({ n: sql<number>`count(*)` }).from(farms).where(and(isNull(farms.mergedIntoId), eq(farms.status, "active")))),
   count(db.select({ n: sql<number>`count(*)` }).from(persons).where(eq(persons.isAdvisor, true))),
+  count(db.select({ n: sql<number>`count(*)` }).from(persons).where(eq(persons.isFarmer, true))),
   count(db.select({ n: sql<number>`count(*)` }).from(structures)),
 ]);
 ---
@@ -15,7 +16,8 @@ const [nbFarms, nbAdvisors, nbStructures] = await Promise.all([
   <h1>Bonjour {Astro.locals.user?.name.split(" ")[0]}</h1>
   <div class="grid">
     <a class="card" href="/fermes"><strong>{nbFarms}</strong> fermes actives</a>
-    <a class="card" href="/conseillers"><strong>{nbAdvisors}</strong> conseillers</a>
+    <a class="card" href="/personnes?role=farmer"><strong>{nbFarmers}</strong> agriculteurs</a>
+    <a class="card" href="/personnes?role=advisor"><strong>{nbAdvisors}</strong> conseillers</a>
     <a class="card" href="/structures"><strong>{nbStructures}</strong> structures</a>
   </div>
   <p><a class="button" href="/fermes/nouvelle">+ Ajouter une ferme</a></p>

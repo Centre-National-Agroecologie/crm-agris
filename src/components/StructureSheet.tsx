@@ -3,7 +3,7 @@ import { useState } from "react";
 import type { getStructure } from "@/lib/structures";
 import FarmMap from "./FarmMap";
 import { api, Autocomplete, Editable } from "./inputs";
-import { AddPerson, HistoryPanel, fullName, searchJson } from "./shared";
+import { AddPerson, HistoryPanel, Icon, fullName, searchJson } from "./shared";
 
 type Structure = NonNullable<Awaited<ReturnType<typeof getStructure>>>;
 type FarmOption = { id: number; name: string; city: string | null; department: string | null };
@@ -41,33 +41,38 @@ export default function StructureSheet({ initial, typeLabels }: { initial: Struc
   return (
     <div className="farm-sheet">
       {error && <p className="error">{error}</p>}
-      <h1>
-        <Editable value={structure.name} onSave={field("name")} />
-      </h1>
-      <p className="muted">
-        <select value={structure.type} onChange={(e) => patch({ type: e.target.value })}>
+      <header className="sheet-header">
+        <h1>
+          <Editable value={structure.name} onSave={field("name")} />
+        </h1>
+        <div className="sheet-meta">
+        <select className="inline-select" value={structure.type} onChange={(e) => patch({ type: e.target.value })}>
           {Object.entries(typeLabels).map(([k, l]) => (
             <option key={k} value={k}>
               {l}
             </option>
           ))}
-        </select>{" "}
-        · <Editable value={structure.city} placeholder="Commune" onSave={field("city")} /> · Dépt{" "}
-        <Editable value={structure.department} placeholder="—" onSave={field("department")} />
-        {" · "}
-        <Editable value={structure.website} placeholder="Site web" onSave={field("website")} />
-        {structure.website && (
-          <>
-            {" "}
-            <a href={structure.website} target="_blank" rel="noopener" title="Ouvrir le site">
-              ↗
-            </a>
-          </>
-        )}
-      </p>
-      <div className="description">
-        <Editable value={structure.description} multiline placeholder="Ajouter une description…" onSave={field("description")} />
-      </div>
+        </select>
+        <span>
+          <Icon name="pin" /> <Editable value={structure.city} placeholder="Commune" onSave={field("city")} /> (
+          <Editable value={structure.department} placeholder="dépt" onSave={field("department")} />)
+        </span>
+        <span>
+          <Editable value={structure.website} placeholder="Site web" onSave={field("website")} />
+          {structure.website && (
+            <>
+              {" "}
+              <a href={structure.website} target="_blank" rel="noopener">
+                Ouvrir le site
+              </a>
+            </>
+          )}
+        </span>
+        </div>
+        <div className="sheet-description">
+          <Editable value={structure.description} multiline placeholder="Ajouter une mini description…" onSave={field("description")} />
+        </div>
+      </header>
 
       <div className="sheet-grid">
         <div className="sheet-main">

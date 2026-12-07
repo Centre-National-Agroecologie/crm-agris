@@ -5,7 +5,7 @@
  * - `persons` regroupe agriculteurs ET conseillers (un conseiller peut aussi être agriculteur).
  *   Le rôle "agriculteur" vient du lien avec une ferme (`farm_contacts`), le rôle "conseiller"
  *   du flag `is_advisor` et des liens `advisor_farms`.
- * - Les vocabulaires autocomplétés (ateliers/OTEX, cultures, leviers, matériel, élevages, sols)
+ * - Les vocabulaires autocomplétés (ateliers/OTEX, cultures, leviers, élevages, sols, labels)
  *   sont dans une table unique `tags` avec une catégorie : cela simplifie les facettes de recherche.
  * - L'historique (`history_events`) peut concerner plusieurs sujets à la fois (ferme, personne,
  *   structure) via `history_subjects` ; une fusion de fermes réaffecte simplement les sujets.
@@ -13,6 +13,7 @@
  * Après modification : `bun run db:generate` puis `bun run db:migrate`.
  */
 import { relations, sql } from "drizzle-orm";
+import { geoPrecisions } from "../lib/geo-rules";
 import {
   bigint,
   boolean,
@@ -68,6 +69,24 @@ export const sessions = mysqlTable(
   (t) => [index("sessions_user_idx").on(t.userId)],
 );
 
+/**
+ * Liens de connexion à usage unique, créés en ligne de commande (`bun run auth:login-link`) :
+ * connexion sans Google, pour les tests automatisés (navigateur piloté par Claude) ou un dépannage.
+ */
+export const loginTokens = mysqlTable(
+  "login_tokens",
+  {
+    id: id(),
+    userId: fk("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+    /** SHA-256 du jeton (le jeton en clair n'est que dans le lien) */
+    tokenHash: varchar("token_hash", { length: 64 }).notNull().unique(),
+    expiresAt: datetime("expires_at").notNull(),
+    usedAt: datetime("used_at"),
+    createdAt: createdAt(),
+  },
+  (t) => [index("login_tokens_user_idx").on(t.userId)],
+);
+
 /** Jetons d'API personnels, utilisés par le serveur MCP (Claude) */
 export const apiTokens = mysqlTable("api_tokens", {
   id: id(),
@@ -98,10 +117,14 @@ export const farms = mysqlTable(
     inseeCode: varchar("insee_code", { length: 5 }),
     lat: decimal("lat", { precision: 9, scale: 6, mode: "number" }),
     lng: decimal("lng", { precision: 9, scale: 6, mode: "number" }),
+    /** Précision du point calculé automatiquement (adresse, rue, lieu-dit, commune, département) ; null = point saisi */
+    geoPrecision: mysqlEnum("geo_precision", geoPrecisions),
     sizeHa: decimal("size_ha", { precision: 10, scale: 2, mode: "number" }),
     /** Unités de travail humain */
     uth: decimal("uth", { precision: 5, scale: 2, mode: "number" }),
     particularities: text("particularities"),
+    /** Parc matériel : texte libre, un matériel par ligne, marque et modèle tels que cités (« Semoir Amazone Condor 12 m ») */
+    equipment: text("equipment"),
     /** Coordonnées propres à la ferme (ex. email du GAEC), distinctes de celles des contacts */
     email: varchar("email", { length: 255 }),
     phone: varchar("phone", { length: 32 }),
@@ -128,15 +151,26 @@ export const farms = mysqlTable(
 
 export const linkKinds = ["triple_performance", "website", "article", "video", "other"] as const;
 
+/** Colonnes d'un lien (ferme ou personne) : URL, type, et aperçu OpenGraph lu à l'ajout (voir link-preview.ts) */
+const linkColumns = () => ({
+  url: varchar("url", { length: 2048 }).notNull(),
+  label: varchar("label", { length: 255 }),
+  kind: mysqlEnum("kind", linkKinds).notNull().default("other"),
+  title: varchar("title", { length: 500 }),
+  description: text("description"),
+  imageUrl: varchar("image_url", { length: 2048 }),
+  siteName: varchar("site_name", { length: 255 }),
+  faviconUrl: varchar("favicon_url", { length: 2048 }),
+  previewFetchedAt: datetime("preview_fetched_at"),
+  createdAt: createdAt(),
+});
+
 export const farmLinks = mysqlTable(
   "farm_links",
   {
     id: id(),
     farmId: fk("farm_id").notNull().references(() => farms.id, { onDelete: "cascade" }),
-    url: varchar("url", { length: 2048 }).notNull(),
-    label: varchar("label", { length: 255 }),
-    kind: mysqlEnum("kind", linkKinds).notNull().default("other"),
-    createdAt: createdAt(),
+    ...linkColumns(),
   },
   (t) => [index("farm_links_farm_idx").on(t.farmId)],
 );
@@ -155,14 +189,20 @@ export const persons = mysqlTable(
     phone: varchar("phone", { length: 32 }),
     email: varchar("email", { length: 255 }),
     jobTitle: varchar("job_title", { length: 255 }),
+    /** Présentation de la personne (parcours, pratiques, rôle) ; les notes restent pour l'usage interne */
+    description: text("description"),
     notes: text("notes"),
     isAdvisor: boolean("is_advisor").notNull().default(false),
+    /** Agriculteur : renseigné à la main, pas déduit des fermes (un conseiller GIEE peut être contact d'une ferme) ; on peut être les deux */
+    isFarmer: boolean("is_farmer").notNull().default(false),
     /** Localisation de la personne (utile pour les conseillers sans ferme : carte des conseillers) */
     city: varchar("city", { length: 255 }),
     postalCode: varchar("postal_code", { length: 10 }),
     department: varchar("department", { length: 3 }),
     lat: decimal("lat", { precision: 9, scale: 6, mode: "number" }),
     lng: decimal("lng", { precision: 9, scale: 6, mode: "number" }),
+    /** Précision du point calculé automatiquement (adresse, rue, lieu-dit, commune, département) ; null = point saisi */
+    geoPrecision: mysqlEnum("geo_precision", geoPrecisions),
     reviewNote: varchar("review_note", { length: 500 }),
     status: mysqlEnum("status", contactStatus).notNull().default("active"),
     statusReason: varchar("status_reason", { length: 500 }),
@@ -180,6 +220,17 @@ export const persons = mysqlTable(
     index("persons_phone_idx").on(t.phone),
     index("persons_advisor_idx").on(t.isAdvisor),
   ],
+);
+
+/** Liens d'une personne (page Triple Performance, profil, vidéo…) */
+export const personLinks = mysqlTable(
+  "person_links",
+  {
+    id: id(),
+    personId: fk("person_id").notNull().references(() => persons.id, { onDelete: "cascade" }),
+    ...linkColumns(),
+  },
+  (t) => [index("person_links_person_idx").on(t.personId)],
 );
 
 /** Agriculteurs (contacts) d'une ferme — n-n */
@@ -265,9 +316,9 @@ export const tagCategories = [
   "atelier", // OTEX
   "culture",
   "levier", // caractéristiques et leviers mis en œuvre
-  "materiel",
   "elevage",
   "sol",
+  "label", // labels et cahiers des charges (AB, HVE, Label Haie, Label Rouge…)
 ] as const;
 export type TagCategory = (typeof tagCategories)[number];
 
@@ -425,6 +476,7 @@ export const personsRelations = relations(persons, ({ many }) => ({
   advisedFarms: many(advisorFarms),
   structures: many(personStructures),
   projects: many(projectPersons),
+  links: many(personLinks),
 }));
 
 export const farmContactsRelations = relations(farmContacts, ({ one }) => ({
@@ -466,6 +518,10 @@ export const farmTagsRelations = relations(farmTags, ({ one }) => ({
 
 export const farmLinksRelations = relations(farmLinks, ({ one }) => ({
   farm: one(farms, { fields: [farmLinks.farmId], references: [farms.id] }),
+}));
+
+export const personLinksRelations = relations(personLinks, ({ one }) => ({
+  person: one(persons, { fields: [personLinks.personId], references: [persons.id] }),
 }));
 
 export const projectsRelations = relations(projects, ({ many }) => ({

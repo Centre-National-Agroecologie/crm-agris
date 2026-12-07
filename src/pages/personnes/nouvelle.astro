@@ -1,0 +1,11 @@
+---
+import Layout from "@/layouts/Layout.astro";
+import CreateSheet from "@/components/CreateSheet";
+import { parseRoles } from "@/lib/roles";
+
+// ?role=advisor / ?role=farmer : case cochée d'emblée (création depuis la recherche filtrée sur un rôle)
+const roles = parseRoles(Astro.url.searchParams.getAll("role"));
+---
+<Layout title="Nouvelle personne">
+  <CreateSheet client:load kind="person" roles={roles} />
+</Layout>

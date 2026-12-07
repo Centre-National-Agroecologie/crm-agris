@@ -1,9 +1,19 @@
 ---
 import "@/styles/global.css";
 import GlobalSearch from "@/components/GlobalSearch";
-interface Props { title: string }
-const { title } = Astro.props;
+/** wide : toute la largeur de la fenêtre (pages de recherche avec facettes, résultats et carte) */
+interface Props { title: string; wide?: boolean }
+const { title, wide = false } = Astro.props;
 const user = Astro.locals.user;
+const links = [
+  ["/fermes", "Fermes"],
+  ["/personnes", "Personnes"],
+  ["/structures", "Structures"],
+  ["/projets", "Projets"],
+  ["/completer", "À compléter"],
+  ["/doublons", "Doublons"],
+];
+const path = Astro.url.pathname;
 ---
 <!doctype html>
 <html lang="fr">
@@ -16,20 +26,28 @@ const user = Astro.locals.user;
     {user && (
       <header class="top">
         <a class="brand" href="/">CRM Agris</a>
-        <nav>
-          <a href="/fermes">Fermes</a>
-          <a href="/fermes/nouvelle">+ Nouvelle ferme</a>
-          <a href="/conseillers">Conseillers</a>
-          <a href="/structures">Structures</a>
-          <a href="/projets">Projets</a>
-          <a href="/completer">À compléter</a>
-          <a href="/doublons">Doublons</a>
+        <nav id="menu">
+          {links.map(([href, label]) => (
+            <a href={href} aria-current={path.startsWith(href!) ? "page" : undefined}>{label}</a>
+          ))}
         </nav>
         <GlobalSearch client:load />
-        <a href="/compte">{user.name}</a>
-        <form method="post" action="/auth/logout"><button class="secondary" type="submit">Déconnexion</button></form>
+        <a class="account" href="/compte">{user.name}</a>
+        <form class="logout" method="post" action="/auth/logout"><button class="secondary" type="submit">Déconnexion</button></form>
+        {/* Mobile : menu replié derrière ce bouton */}
+        <button class="menu-toggle" type="button" aria-controls="menu" aria-expanded="false" aria-label="Menu">
+          <span></span><span></span><span></span>
+        </button>
       </header>
+      <script>
+        const header = document.querySelector("header.top")!;
+        const toggle = header.querySelector<HTMLButtonElement>(".menu-toggle")!;
+        toggle.addEventListener("click", () => {
+          const open = header.classList.toggle("open");
+          toggle.setAttribute("aria-expanded", String(open));
+        });
+      </script>
     )}
-    <main><slot /></main>
+    <main class:list={[{ wide }]}><slot /></main>
   </body>
 </html>

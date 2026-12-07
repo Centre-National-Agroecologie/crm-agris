@@ -5,21 +5,28 @@
  */
 import { z } from "zod";
 import { createFarm, farmCreateSchema, findSamePerson } from "./farms";
-import { duplicateReasons, type DuplicateReason, type FarmFingerprint } from "./dedup-rules";
+import { duplicateReasons, isApproxPrecision, type DuplicateReason, type FarmFingerprint } from "./dedup-rules";
 import { loadFarmFingerprints } from "./dedup";
-import { normalizeEmail, normalizePhone } from "./normalize";
+import { departmentFromPostalCode, normalizeEmail, normalizePhone } from "./normalize";
+
+const onDuplicateSchema = z.enum(["skip", "create"]);
 
 export const importItemSchema = farmCreateSchema.extend({
   /** Repère libre pour retrouver la ligne d'origine dans le rapport (ex. « ligne 12 ») */
   ref: z.string().optional(),
+  /** Remplace onDuplicate du lot pour cette fiche (ex. "create" pour un faux doublon vérifié) */
+  onDuplicate: onDuplicateSchema.optional(),
 });
 
 export const importSchema = z.object({
   farms: z.array(importItemSchema).min(1).max(500),
   /** true (par défaut) : ne rien écrire, renvoyer le plan */
   dryRun: z.boolean().default(true),
-  /** Que faire d'une fiche qui ressemble à une ferme existante : l'ignorer (défaut) ou la créer quand même */
-  onDuplicate: z.enum(["skip", "create"]).default("skip"),
+  /**
+   * Que faire d'une fiche qui ressemble à une ferme existante ou à une fiche précédente du lot :
+   * l'ignorer (défaut) ou la créer quand même. Modifiable fiche par fiche (onDuplicate de la fiche).
+   */
+  onDuplicate: onDuplicateSchema.default("skip"),
 });
 
 type Item = z.output<typeof importItemSchema>;
@@ -38,14 +45,26 @@ export type ImportLine = {
 function fingerprintOf(item: Item, id: number): FarmFingerprint {
   const phones = [item.phone, ...item.contacts.map((c) => c.phone)].map(normalizePhone).filter((v): v is string => !!v);
   const emails = [item.email, ...item.contacts.map((c) => c.email)].map(normalizeEmail).filter((v): v is string => !!v);
-  return { id, name: item.name, lat: item.lat ?? null, lng: item.lng ?? null, phones, emails };
+  const contacts = item.contacts.map((c) => ({ firstName: c.firstName ?? null, lastName: c.lastName }));
+  return {
+    id,
+    name: item.name,
+    lat: item.lat ?? null,
+    lng: item.lng ?? null,
+    department: departmentFromPostalCode(item.postalCode) ?? item.department ?? null,
+    approxPoint: isApproxPrecision(item.geoPrecision),
+    phones,
+    emails,
+    contacts,
+  };
 }
 
 export async function importFarms(input: z.input<typeof importSchema>, ctx: { authorId: number | null; origin?: string }) {
   const { farms, dryRun, onDuplicate } = importSchema.parse(input);
   const existing = await loadFarmFingerprints();
   const report: ImportLine[] = [];
-  const batch: { fp: FarmFingerprint; ref: string }[] = [];
+  /** Fiches du lot créées (ou à créer en simulation) : les suivantes sont comparées à elles comme à la base */
+  const batch: { fp: FarmFingerprint; ref: string; farmId?: number }[] = [];
 
   for (const [i, item] of farms.entries()) {
     const ref = item.ref ?? `#${i + 1}`;
@@ -57,7 +76,7 @@ export async function importFarms(input: z.input<typeof importSchema>, ctx: { au
     }
     for (const b of batch) {
       const reasons = duplicateReasons(fp, b.fp);
-      if (reasons.length) duplicates.push({ ref: b.ref, name: b.fp.name, reasons });
+      if (reasons.length) duplicates.push({ ref: b.ref, farmId: b.farmId, name: b.fp.name, reasons });
     }
     const knownContacts: ImportLine["knownContacts"] = [];
     for (const c of item.contacts) {
@@ -65,21 +84,21 @@ export async function importFarms(input: z.input<typeof importSchema>, ctx: { au
       if (personId) knownContacts.push({ name: [c.firstName, c.lastName].filter(Boolean).join(" "), personId });
     }
     const line: ImportLine = { ref, name: item.name, status: "a_creer", duplicates, knownContacts };
-    const isDuplicate = duplicates.some((d) => d.farmId !== undefined) && onDuplicate === "skip";
+    // Même décision en simulation et en réel : un doublon d'une fiche du lot compte comme un doublon en base
+    const isDuplicate = duplicates.length > 0 && (item.onDuplicate ?? onDuplicate) === "skip";
 
     if (isDuplicate) line.status = "doublon_ignore";
     else if (!dryRun) {
       try {
-        const { ref: _ref, ...farm } = item;
+        const { ref: _ref, onDuplicate: _onDuplicate, ...farm } = item;
         line.farmId = await createFarm(farm, ctx);
         line.status = "creee";
-        existing.push({ ...fp, id: line.farmId });
       } catch (e) {
         line.status = "erreur";
         line.error = (e as Error).message;
       }
     }
-    if (line.status !== "doublon_ignore") batch.push({ fp, ref });
+    if (line.status === "a_creer" || line.status === "creee") batch.push({ fp, ref, farmId: line.farmId });
     report.push(line);
   }
 

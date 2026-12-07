@@ -13,6 +13,24 @@ Bun n'est pas forcément installé sur l'hôte : exécuter via le conteneur.
 - `docker compose exec app bun run check` — types Astro + TS (doit rester à 0 erreur)
 - `docker compose exec app bun run db:generate --name <nom>` puis `db:migrate` — après toute modification de `src/db/schema.ts`.
   Ne jamais modifier une migration déjà commitée ; en générer une nouvelle.
+  Changement de données (renommage d'un tag de référence…) : migration SQL manuelle via
+  `db:generate --custom --name <nom>`, et mettre à jour `scripts/seed.ts` en conséquence.
+- `docker compose exec app bun run auth:login-link [email] [--next /fermes] [--minutes 15]` — lien de connexion
+  sans Google (voir ci-dessous).
+
+## Tester dans le navigateur
+
+L'application exige une session (connexion Google). Pour vérifier un rendu ou un comportement dans un vrai
+navigateur (Playwright, Chrome headless) :
+
+1. Créer un lien : `LINK=$(docker compose exec -T app bun run auth:login-link --next /fermes 2>/dev/null)`
+   (sans email : premier administrateur). Seule l'URL sort sur stdout ; les messages vont sur stderr.
+2. Ouvrir ce lien dans le navigateur piloté (`ignoreHTTPSErrors: true`, certificats de dev) : `/auth/token`
+   ouvre une session (cookie `agris_session`) puis redirige vers `next`.
+3. Le lien est **à usage unique** et expire (15 min par défaut) : en créer un nouveau pour chaque navigateur lancé.
+   Jetons hachés en base (table `login_tokens`, `src/lib/auth.ts`).
+
+Les scripts de test ponctuels et les captures vont dans le répertoire temporaire de la session, pas dans le dépôt.
 
 ## Conventions
 
@@ -24,7 +42,15 @@ Bun n'est pas forcément installé sur l'hôte : exécuter via le conteneur.
 - **Transactions** Drizzle : dans `db.transaction(async (tx) => …)`, utiliser `tx` partout (pas `db`) ; les helpers
   acceptent un paramètre `Executor`.
 - Les personnes (agriculteurs ET conseillers) sont dans la même table `persons` : un conseiller peut être agriculteur.
-- Les vocabulaires autocomplétés (ateliers, cultures, leviers, matériel, élevages, sols) sont dans `tags` avec une `category`.
+- Les vocabulaires autocomplétés (ateliers, cultures, leviers, élevages, sols, labels) sont dans `tags` avec une `category`.
+  Le parc matériel n'en fait pas partie : texte libre `farms.equipment` (un matériel par ligne, marque et modèle tels que cités).
+- **Localisation** : toute fiche (ferme, personne) ayant un début d'adresse doit avoir un point, même approximatif,
+  pour la recherche par la carte. `completeLocation` (`src/lib/geocode.ts`) le calcule à la création/modification
+  (adresse → commune → chef-lieu du département) et stocke `geoPrecision` (null = point saisi), affichée sur la fiche.
+  Règles pures dans `geo-rules.ts`. Rattrapage des fiches existantes : `bun run geo:missing [--dry-run]`.
+  Personne sans localisation propre (aucun point, ou chef-lieu du département) : point de la ferme dont elle est
+  contact, `geoPrecision` = `ferme` (`syncPersonLocations`, `src/lib/person-location.ts`), à rappeler après tout
+  changement de lien personne–ferme ou de point d'une ferme.
 - Téléphones stockés en E.164, emails en minuscules : toujours passer par `src/lib/normalize.ts`.
 - Les fonctions pures (testables sans base) sont isolées (`normalize.ts`, `dedup-rules.ts`) : y ajouter des tests.
 - Fermes fusionnées : jamais supprimées, `merged_into_id` renseigné ; les requêtes filtrent `merged_into_id IS NULL`.

@@ -1,13 +1,15 @@
 /**
  * Fiche personne (agriculteur et/ou conseiller) modifiable sur place : identité, localisation, structures,
- * thématiques, fermes connues (comme contact ou comme conseiller) avec carte, projets, historique, statut.
+ * thématiques, fermes connues (comme contact ou comme conseiller) avec carte, liens, projets, historique, statut.
  */
+import { precisionWarning } from "@/lib/geo-rules";
 import { useState } from "react";
 import type { getPerson } from "@/lib/persons";
 import { formatPhone } from "@/lib/normalize";
 import FarmMap from "./FarmMap";
+import { LinksEditor, SheetPhoto } from "./LinkCard";
 import { api, Autocomplete, Chip, Editable } from "./inputs";
-import { HistoryPanel, StatusPanel, fullName, searchJson } from "./shared";
+import { HistoryPanel, Icon, StatusPanel, fullName, searchJson } from "./shared";
 
 type Person = NonNullable<Awaited<ReturnType<typeof getPerson>>>;
 type Named = { id: number; name: string };
@@ -15,7 +17,7 @@ type TagOption = Named & { category: string };
 type FarmOption = { id: number; name: string; city: string | null; department: string | null };
 type Geo = { label: string; postalCode: string; city: string; department: string | null; lat: number; lng: number; precision: string; reliable: boolean; warning?: string };
 
-const CATEGORY_LABELS: Record<string, string> = { atelier: "atelier", culture: "culture", levier: "levier", materiel: "matériel", elevage: "élevage", sol: "sol" };
+const CATEGORY_LABELS: Record<string, string> = { atelier: "atelier", culture: "culture", levier: "levier", elevage: "élevage", sol: "sol", label: "label" };
 
 const searchFarms = (q: string) => searchJson<{ items: FarmOption[] }>(`/api/farms?q=${encodeURIComponent(q)}&limit=15`).then((r) => r.items);
 const farmLabel = (f: FarmOption) => f.name + (f.city ? ` — ${f.city}` : "") + (f.department ? ` (${f.department})` : "");
@@ -54,17 +56,41 @@ export default function PersonSheet({ initial }: { initial: Person }) {
     <div className="farm-sheet">
       {error && <p className="error">{error}</p>}
 
-      <h1>
-        <Editable value={person.firstName} placeholder="Prénom" onSave={field("firstName")} /> <Editable value={person.lastName} onSave={field("lastName")} />
-        {!active && <span className="badge-danger"> · ne plus solliciter{person.statusReason && ` (${person.statusReason})`}</span>}
-      </h1>
-      <p className="muted">
-        <label style={{ display: "inline" }}>
-          <input type="checkbox" checked={person.isAdvisor} onChange={(e) => patch({ isAdvisor: e.target.checked })} /> Conseiller
-        </label>
-        {" · "}
-        <Editable value={person.jobTitle} placeholder="Fonction" onSave={field("jobTitle")} />
-      </p>
+      <header className="sheet-header">
+        <SheetPhoto links={person.links} />
+        <h1>
+          <Editable value={person.firstName} placeholder="Prénom" onSave={field("firstName")} /> <Editable value={person.lastName} onSave={field("lastName")} />
+          {!active && <span className="badge-danger"> · ne plus solliciter{person.statusReason && ` (${person.statusReason})`}</span>}
+        </h1>
+        <div className="sheet-meta">
+          {/* Une personne peut être agriculteur, conseiller, ou les deux */}
+          <div className="roles">
+            <span>
+              <label className="check">
+                <input type="checkbox" checked={person.isAdvisor} onChange={(e) => patch({ isAdvisor: e.target.checked })} /> Conseiller
+              </label>
+              {/* Hors du <label> : cliquer sur la fonction ne doit pas décocher la case */}
+              {person.isAdvisor && (
+                <>
+                  {" · "}
+                  <Editable value={person.jobTitle} placeholder="fonction (ex. conseiller grandes cultures)" onSave={field("jobTitle")} />
+                </>
+              )}
+            </span>
+            <label className="check">
+              <input type="checkbox" checked={person.isFarmer} onChange={(e) => patch({ isFarmer: e.target.checked })} /> Agriculteur
+            </label>
+          </div>
+          {(person.city || person.department) && (
+            <span>
+              <Icon name="pin" /> {[person.city, person.department && `(${person.department})`].filter(Boolean).join(" ")}
+            </span>
+          )}
+        </div>
+        <div className="sheet-description">
+          <Editable value={person.description} onSave={field("description")} multiline placeholder="Ajouter une mini description…" />
+        </div>
+      </header>
 
       {person.reviewNote ? (
         <div className="review">
@@ -91,6 +117,11 @@ export default function PersonSheet({ initial }: { initial: Person }) {
               {[person.postalCode, person.city].filter(Boolean).join(" ") || <span className="muted">inconnue</span>}
               {person.department && <span className="muted"> ({person.department})</span>}
             </p>
+            {precisionWarning(person.geoPrecision) && (
+              <p className="muted geo-warning">
+                {precisionWarning(person.geoPrecision)}. Suffisant pour la recherche par la carte ; adresse à préciser lors d'un contact.
+              </p>
+            )}
             <Autocomplete<Geo>
               placeholder="Changer la commune (recherche)…"
               minChars={3}
@@ -100,17 +131,16 @@ export default function PersonSheet({ initial }: { initial: Person }) {
                 patch({
                   postalCode: g.postalCode,
                   city: g.city,
-                  ...(g.reliable ? { lat: g.lat, lng: g.lng } : { lat: null, lng: null }),
+                  // Résultat douteux : le serveur recalcule un point (commune, département) à partir de la localisation
+                  ...(g.reliable ? { lat: g.lat, lng: g.lng, geoPrecision: g.precision } : { lat: null, lng: null }),
                   note: g.warning ? `Localisation : ${g.warning}` : undefined,
                 })
               }
             />
-            <p>
-              <label style={{ display: "inline" }}>
-                <input type="checkbox" checked={person.hubspotOptIn} onChange={(e) => patch({ hubspotOptIn: e.target.checked })} /> Accepte d'être dans
-                HubSpot (newsletter)
-              </label>
-            </p>
+            <label className="check">
+              <input type="checkbox" checked={person.hubspotOptIn} onChange={(e) => patch({ hubspotOptIn: e.target.checked })} /> Accepte d'être dans HubSpot
+              (newsletter)
+            </label>
             <div>
               <label>Notes</label>
               <Editable value={person.notes} multiline placeholder="—" onSave={field("notes")} />
@@ -194,7 +224,14 @@ export default function PersonSheet({ initial }: { initial: Person }) {
           </section>
 
           <section className="card">
-            <h3>Projets</h3>
+            <h3>Liens et projets</h3>
+            <LinksEditor
+              links={person.links}
+              placeholder="Coller un lien (page Triple Performance, profil, vidéo…)"
+              onAdd={(url) => patch({ addLinks: [{ url }] })}
+              onRemove={(id) => patch({ removeLinkIds: [id] })}
+            />
+            <h4>Projets</h4>
             <div>
               {person.projects.map(({ project: p }) => (
                 <Chip key={p.id} href={`/projets/${p.id}`} onRemove={() => patch({ removeProjectIds: [p.id] })}>

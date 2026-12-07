@@ -1,0 +1,2 @@
+ALTER TABLE `farms` MODIFY COLUMN `geo_precision` enum('adresse','rue','lieu-dit','commune','departement','ferme');--> statement-breakpoint
+ALTER TABLE `persons` MODIFY COLUMN `geo_precision` enum('adresse','rue','lieu-dit','commune','departement','ferme');

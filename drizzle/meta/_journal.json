@@ -15,6 +15,97 @@
       "when": 1796303907063,
       "tag": "0001_personnes_localisation_tags_fermes_coordonnees",
       "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "5",
+      "when": 1796393238979,
+      "tag": "0002_renommer_atelier_cop",
+      "breakpoints": true
+    },
+    {
+      "idx": 3,
+      "version": "5",
+      "when": 1796393335094,
+      "tag": "0003_liens_de_connexion",
+      "breakpoints": true
+    },
+    {
+      "idx": 4,
+      "version": "5",
+      "when": 1796393919293,
+      "tag": "0004_precision_localisation",
+      "breakpoints": true
+    },
+    {
+      "idx": 5,
+      "version": "5",
+      "when": 1796397792160,
+      "tag": "0005_categorie_labels",
+      "breakpoints": true
+    },
+    {
+      "idx": 6,
+      "version": "5",
+      "when": 1796398279053,
+      "tag": "0006_apercu_liens",
+      "breakpoints": true
+    },
+    {
+      "idx": 7,
+      "version": "5",
+      "when": 1796399334059,
+      "tag": "0007_liens_personnes",
+      "breakpoints": true
+    },
+    {
+      "idx": 8,
+      "version": "5",
+      "when": 1796399933917,
+      "tag": "0008_personnes_agriculteurs",
+      "breakpoints": true
+    },
+    {
+      "idx": 9,
+      "version": "5",
+      "when": 1796400231498,
+      "tag": "0009_description_personnes",
+      "breakpoints": true
+    },
+    {
+      "idx": 10,
+      "version": "5",
+      "when": 1796630260671,
+      "tag": "0010_precision_ferme",
+      "breakpoints": true
+    },
+    {
+      "idx": 11,
+      "version": "5",
+      "when": 1796630268388,
+      "tag": "0011_personnes_point_ferme",
+      "breakpoints": true
+    },
+    {
+      "idx": 12,
+      "version": "5",
+      "when": 1796640043424,
+      "tag": "0012_parc_materiel_texte",
+      "breakpoints": true
+    },
+    {
+      "idx": 13,
+      "version": "5",
+      "when": 1796640047218,
+      "tag": "0013_tags_materiel_en_texte",
+      "breakpoints": true
+    },
+    {
+      "idx": 14,
+      "version": "5",
+      "when": 1796640061522,
+      "tag": "0014_retrait_categorie_materiel",
+      "breakpoints": true
     }
   ]
 }

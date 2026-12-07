@@ -1,11 +1,11 @@
 /**
- * Authentification : connexion Google Workspace uniquement (OAuth2/OIDC via arctic),
- * sessions stockées en base (seul le hash SHA-256 du jeton est conservé).
+ * Authentification : connexion Google Workspace (OAuth2/OIDC via arctic), ou lien de connexion à usage unique
+ * créé en ligne de commande (tests automatisés). Sessions stockées en base (seul le hash SHA-256 du jeton est conservé).
  */
 import { Google, decodeIdToken } from "arctic";
-import { eq } from "drizzle-orm";
+import { and, eq, gt, isNull } from "drizzle-orm";
 import { db } from "@/db";
-import { sessions, users, type User } from "@/db/schema";
+import { loginTokens, sessions, users, type User } from "@/db/schema";
 
 export const SESSION_COOKIE = "agris_session";
 const SESSION_DAYS = 30;
@@ -80,4 +80,25 @@ export async function validateSession(token: string): Promise<User | null> {
 
 export async function invalidateSession(token: string) {
   await db.delete(sessions).where(eq(sessions.id, await sha256(token)));
+}
+
+/** Crée un lien de connexion à usage unique valable `minutes` minutes ; renvoie le jeton en clair. */
+export async function createLoginToken(userId: number, minutes = 15): Promise<{ token: string; expiresAt: Date }> {
+  const token = randomToken();
+  const expiresAt = new Date(Date.now() + minutes * 60_000);
+  await db.insert(loginTokens).values({ userId, tokenHash: await sha256(token), expiresAt });
+  return { token, expiresAt };
+}
+
+/** Consomme un lien de connexion (une seule fois, avant expiration) ; renvoie l'id de l'utilisateur, ou null. */
+export async function consumeLoginToken(token: string): Promise<number | null> {
+  const tokenHash = await sha256(token);
+  // Mise à jour conditionnelle : deux utilisations simultanées ne peuvent pas réussir toutes les deux
+  const [res] = await db
+    .update(loginTokens)
+    .set({ usedAt: new Date() })
+    .where(and(eq(loginTokens.tokenHash, tokenHash), isNull(loginTokens.usedAt), gt(loginTokens.expiresAt, new Date())));
+  if (res.affectedRows !== 1) return null;
+  const [row] = await db.select({ userId: loginTokens.userId }).from(loginTokens).where(eq(loginTokens.tokenHash, tokenHash));
+  return row?.userId ?? null;
 }

@@ -68,7 +68,7 @@ Outils exposés :
 - Fermes : `search_farms` (dont fiches incomplètes ou à vérifier), `get_farm`, `create_farm`, `update_farm`, `import_farms` (import groupé avec simulation et détection de doublons)
 - Doublons : `find_duplicate_farms`, `merge_farms`, `mark_farms_distinct`
 - Personnes (agriculteurs, conseillers) : `search_persons`, `get_person`, `create_person`, `update_person`, `link_person_to_farm`, `unlink_person_from_farm`
-- Conseillers : `search_advisors` (multicritère, y compris sur les fermes suivies)
+- Conseillers (ou agriculteurs, `roles`) : `search_advisors` (multicritère, y compris sur les fermes suivies ou dont la personne est contact)
 - Structures : `list_structures`, `get_structure`, `create_structure`, `update_structure` (rattacher personnes et fermes)
 - Projets : `list_projects`, `get_project`, `add_to_project`, `update_project`
 - Recherche globale : `search_all` (fermes, personnes, structures, projets)
@@ -99,9 +99,10 @@ Les sauvegardes sont dans `backups/` (30 dernières conservées).
 src/
   db/schema.ts        Modèle de données (commenté) — source de vérité des migrations
   lib/                Logique métier, partagée entre pages, API et MCP
-    farms.ts          Recherche à facettes, fiche, création rapide, mise à jour historisée
+    farms.ts          Recherche à facettes, fiche, création, mise à jour historisée
     persons.ts        Personnes (agriculteurs, conseillers) : fiche, création, mise à jour, liens aux fermes
-    advisors.ts       Recherche multicritère des conseillers
+    person-search.ts  Recherche multicritère des personnes (conseillers, agriculteurs)
+    roles.ts          Rôles des personnes (pur)
     structures.ts     Structures et leurs rattachements
     complete.ts       Page « À compléter » : liste et enregistrement groupé
     projects.ts       Projets et leurs participants
@@ -124,14 +125,16 @@ Fait dans l'initialisation :
 
 - [x] Modèle de données complet (fermes, personnes agri/conseillers, structures, tags, projets, historique, doublons, HubSpot)
 - [x] Connexion Google Workspace, sessions
-- [x] Recherche fermes : facettes avec compteurs (dont projets), scroll infini, carte permanente de tous les résultats, filtres dans l'URL, export Excel
-- [x] Création rapide de ferme (contacts multiples, adresse géocodée, contact source créé à la volée, tags autocomplétés)
-- [x] Fiche ferme modifiable sur place (champs, contacts, conseillers, structures, tags, liens, projets, statut, « à vérifier »), historique
-- [x] Conseillers : recherche multicritère (thématiques, structures, départements, « suit des fermes ayant… ») en liste ou carte, avec nombre de fermes suivies et dernière interaction
-- [x] Fiche personne (agriculteur/conseiller) modifiable : coordonnées, localisation, structures, thématiques, fermes connues et carte, ajout d'une ferme depuis la fiche, projets, statut, historique
+- [x] Recherche fermes : texte libre aussi dans la description, le parc matériel, les particularités et l'historique (extrait affiché dans le résultat), facettes avec compteurs (dont projets), scroll infini, carte permanente de tous les résultats, filtres dans l'URL, export Excel
+- [x] Création d'une fiche (ferme, personne, structure, projet) : on saisit le nom (fiches au nom proche proposées pour éviter les doublons), puis tout se complète sur la fiche
+- [x] Pages de recherche (fermes, personnes, structures, projets) au même format : critères à gauche, recherche plein texte au-dessus des résultats en cartes, carte (fermes, personnes), export Excel des résultats et bouton de création en haut à droite ; sur mobile, seulement la recherche et les résultats
+- [x] Fiche ferme modifiable sur place (champs, parc matériel en texte libre — un matériel par ligne, marque et modèle —, contacts, conseillers, structures, tags, liens, projets, statut, « à vérifier »), historique
+- [x] Liens des fermes et des personnes en cartes (aperçu OpenGraph : titre, illustration, description, favicon), aperçus mis en cache (`bun run links:preview` pour les manquants) ; la première illustration s'affiche en haut à droite de la fiche (pas sur mobile)
+- [x] Personnes (menu « Personnes », ex-« Conseillers ») : recherche multicritère (texte libre aussi dans la fonction, la présentation, les notes et l'historique, extrait affiché) avec filtre de rôle (conseillers, agriculteurs), thématiques, structures, départements, « fermes ayant… » (suivies ou dont la personne est contact), en liste et carte, avec nombre de fermes et dernière interaction ; `/conseillers` redirige vers `/personnes?role=advisor`
+- [x] Fiche personne (agriculteur/conseiller) modifiable : coordonnées, localisation, structures, thématiques, fermes connues et carte, ajout d'une ferme depuis la fiche, liens (page Triple Performance…), projets, statut, historique ; sans adresse propre, la personne est placée au point de sa ferme (précision « ferme »)
 - [x] Structures : liste, création, fiche modifiable ; liens personnes/fermes éditables depuis chaque fiche
 - [x] Serveur MCP + jetons d'API (fermes, personnes, conseillers, structures, projets, historique)
-- [x] Dédoublonnage : paires candidates (téléphone, email, nom, GPS), choix champ par champ, fusion de l'historique et des liens, refus mémorisé
+- [x] Dédoublonnage : paires candidates (téléphone, email, nom, agriculteur, GPS ; un nom identique dans un autre département ou un point approximatif ne comptent pas), choix champ par champ, fusion de l'historique et des liens, refus mémorisé
 - [x] Page « À compléter » : saisie en tableau des infos manquantes (adresse géocodée, téléphone, email, contact, description) et file « à vérifier », un seul bouton Enregistrer (Ctrl+S)
 - [x] Projets : liste, création, fiche (dates, description, fermes et personnes, carte, historique), filtre « projet » dans la recherche
 - [x] Recherche globale dans l'en-tête (raccourci « / ») et page de résultats

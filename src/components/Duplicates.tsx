@@ -13,7 +13,7 @@ type Pair = Data["pairs"][number];
 type FarmDetail = Pair["a"];
 type Side = "a" | "b";
 
-const REASONS: Record<string, string> = { phone: "même téléphone", email: "même email", name: "même nom", gps: "même lieu (< 150 m)" };
+const REASONS: Record<string, string> = { phone: "même téléphone", email: "même email", name: "même nom", similar_name: "nom presque identique", contact: "même agriculteur", gps: "même lieu (< 150 m)" };
 
 /** Champs comparés ; `fields` = champs fusionnables couverts par la ligne (lat et lng vont ensemble) */
 const ROWS: { label: string; fields: (keyof FarmDetail)[]; show?: (f: FarmDetail) => string }[] = [
@@ -25,8 +25,9 @@ const ROWS: { label: string; fields: (keyof FarmDetail)[]; show?: (f: FarmDetail
   { label: "Département", fields: ["department"] },
   { label: "Code INSEE", fields: ["inseeCode"] },
   { label: "Point GPS", fields: ["lat", "lng"], show: (f) => (f.lat != null ? `${f.lat}, ${f.lng}` : "") },
-  { label: "Taille (ha)", fields: ["sizeHa"] },
+  { label: "Surface (ha)", fields: ["sizeHa"] },
   { label: "UTH", fields: ["uth"] },
+  { label: "Parc matériel", fields: ["equipment"] },
   { label: "Particularités", fields: ["particularities"] },
   { label: "Email de la ferme", fields: ["email"] },
   { label: "Téléphone de la ferme", fields: ["phone"], show: (f) => formatPhone(f.phone) },
