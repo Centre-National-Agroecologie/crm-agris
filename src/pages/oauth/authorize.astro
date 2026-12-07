@@ -55,7 +55,7 @@ if (!error) {
           <strong>{client!.name}</strong> ({redirectLabel(redirectUri!)}) demande à accéder au CRM Agris en votre nom
           (<strong>{user.email}</strong>) : consulter, créer et modifier les fiches fermes, personnes, structures et projets.
         </p>
-        <p class="muted">Les modifications faites par Claude sont notées dans l'historique à votre nom. Vous pourrez retirer cet accès à tout moment depuis la page <a href="/compte">Mon compte</a>.</p>
+        <p class="muted">Les modifications faites par Claude sont notées dans l'historique à votre nom. Vous pourrez retirer cet accès à tout moment depuis le menu « Connexion LLM » (<a href="/compte">votre nom</a>, en haut à droite).</p>
         <form method="post" style="display: flex; gap: 0.5rem; margin-top: 1rem;">
           <button type="submit" name="decision" value="allow">Autoriser</button>
           <button type="submit" name="decision" value="deny" class="secondary">Refuser</button>

@@ -10,9 +10,9 @@ if (newToken) Astro.cookies.delete("new_token", { path: "/compte" });
 const tokens = await db.select().from(apiTokens).where(and(eq(apiTokens.userId, user.id), isNull(apiTokens.revokedAt))).orderBy(desc(apiTokens.createdAt));
 const mcpUrl = `${(process.env.APP_URL ?? Astro.url.origin).replace(/\/$/, "")}/mcp`;
 ---
-<Layout title="Mon compte">
-  <h1>{user.name}</h1>
-  <p class="muted">{user.email}</p>
+<Layout title="Connexion LLM">
+  <h1>Connexion LLM</h1>
+  <p class="muted">Connecter Claude (ou un autre client MCP) au CRM, en votre nom : {user.name} ({user.email}).</p>
 
   <section class="card">
     <h3>Connecter Claude au CRM</h3>

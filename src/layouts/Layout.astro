@@ -12,10 +12,14 @@ const links = [
   ["/personnes", "Personnes"],
   ["/structures", "Structures"],
   ["/projets", "Projets"],
+];
+/** Menu « Maintenance » : qualité des données */
+const maintenance = [
   ["/completer", "À compléter"],
   ["/doublons", "Doublons"],
 ];
 const path = Astro.url.pathname;
+const current = (href: string) => (path.startsWith(href) ? "page" : undefined);
 ---
 <!doctype html>
 <html lang="fr">
@@ -31,15 +35,29 @@ const path = Astro.url.pathname;
   <body>
     {user && (
       <header class="top">
-        <a class="brand" href="/"><img src="/brand/embleme.svg" alt="" width="36" height="36" />CRM Agris</a>
+        <a class="brand" href="/fermes"><img src="/brand/embleme.svg" alt="" width="36" height="36" />CRM Agris</a>
         <nav id="menu">
           {links.map(([href, label]) => (
-            <a href={href} aria-current={path.startsWith(href!) ? "page" : undefined}>{label}</a>
+            <a href={href} aria-current={current(href!)}>{label}</a>
           ))}
+          <details class="dropdown">
+            <summary aria-current={maintenance.some(([href]) => current(href!)) ? "page" : undefined}>Maintenance</summary>
+            <div class="dropdown-list">
+              {maintenance.map(([href, label]) => (
+                <a href={href} aria-current={current(href!)}>{label}</a>
+              ))}
+            </div>
+          </details>
         </nav>
         <GlobalSearch client:load />
-        <a class="account" href="/compte">{user.name}</a>
-        <form class="logout" method="post" action="/auth/logout"><button class="secondary" type="submit">Déconnexion</button></form>
+        {/* Menu de l'utilisateur connecté (sur mobile : déplié dans le menu ouvert) */}
+        <details class="dropdown user-menu">
+          <summary>{user.name}</summary>
+          <div class="dropdown-list">
+            <a href="/compte" aria-current={current("/compte")}>Connexion LLM</a>
+            <form method="post" action="/auth/logout"><button type="submit">Déconnexion</button></form>
+          </div>
+        </details>
         {/* Mobile : menu replié derrière ce bouton */}
         <button class="menu-toggle" type="button" aria-controls="menu" aria-expanded="false" aria-label="Menu">
           <span></span><span></span><span></span>
@@ -48,9 +66,29 @@ const path = Astro.url.pathname;
       <script>
         const header = document.querySelector("header.top")!;
         const toggle = header.querySelector<HTMLButtonElement>(".menu-toggle")!;
+        const menus = [...header.querySelectorAll<HTMLDetailsElement>("details.dropdown")];
         toggle.addEventListener("click", () => {
           const open = header.classList.toggle("open");
           toggle.setAttribute("aria-expanded", String(open));
+          // Mobile : les sous-menus sont dépliés dans le menu ouvert
+          for (const m of menus) m.open = open;
+        });
+        // Sous-menus (hors menu mobile) : un seul ouvert à la fois, fermés par un clic ailleurs ou Échap
+        for (const m of menus) {
+          m.addEventListener("toggle", () => {
+            if (m.open && !header.classList.contains("open")) for (const other of menus) if (other !== m) other.open = false;
+          });
+        }
+        document.addEventListener("click", (e) => {
+          if (header.classList.contains("open")) return;
+          for (const m of menus) if (m.open && !m.contains(e.target as Node)) m.open = false;
+        });
+        document.addEventListener("keydown", (e) => {
+          const open = menus.find((m) => m.open);
+          if (e.key === "Escape" && open && !header.classList.contains("open")) {
+            open.open = false;
+            open.querySelector("summary")!.focus();
+          }
         });
       </script>
     )}

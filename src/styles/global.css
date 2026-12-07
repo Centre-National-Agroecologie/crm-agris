@@ -264,11 +264,15 @@ input.create-name { flex: 1 1 14rem; font-size: 1.8rem; font-weight: 700; paddin
   header.top .global-search, header.top > div:has(input) { flex: 1; min-width: 0; order: 1; }
   header.top .menu-toggle { display: flex; order: 2; margin-left: auto; }
   /* Menu replié : liens, compte et déconnexion n'apparaissent qu'à l'ouverture, en liste sous la barre */
-  header.top nav, header.top .account, header.top .logout { display: none; }
+  header.top nav, header.top .user-menu { display: none; }
   header.top.open nav { display: flex; flex-direction: column; gap: 0; order: 3; flex: 1 0 100%; }
-  header.top.open nav a { padding: 0.65rem 0.25rem; border-top: 1px solid rgb(255 255 255 / 0.15); }
-  header.top.open .account { display: block; order: 4; flex: 1; padding: 0.4rem 0.25rem; opacity: 0.85; }
-  header.top.open .logout { display: block; order: 5; }
+  header.top.open nav a, header.top.open .dropdown summary { padding: 0.65rem 0.25rem; border-top: 1px solid rgb(255 255 255 / 0.15); }
+  /* Menu ouvert : sous-menus dépliés dans la liste (Maintenance dans les liens, utilisateur en dessous) */
+  header.top.open .user-menu { display: block; order: 4; flex: 1 0 100%; }
+  header.top.open .dropdown summary { pointer-events: none; background: none; border-radius: 0; opacity: 0.75; }
+  header.top.open .dropdown summary::after { display: none; }
+  header.top.open .dropdown-list { display: flex; position: static; min-width: 0; padding: 0 0 0 1rem; background: none; border: 0; box-shadow: none; }
+  header.top.open .dropdown-list a, header.top.open .dropdown-list button { color: white; padding: 0.55rem 0.25rem; border-top: 0; }
   main { padding: 1rem; }
 }
 /* --- Critères actifs, au-dessus des résultats --- */
@@ -295,6 +299,23 @@ button.danger-outline:hover { background: #fdf3f2; }
 .delete-confirm .actions { display: flex; gap: 0.5rem; }
 button.danger { background: var(--danger); border-color: var(--danger); color: white; }
 
-/* Page Mon compte : étapes de connexion de Claude */
+/* Page Connexion LLM (/compte) : étapes de connexion de Claude */
 .mcp-steps li { margin-bottom: 0.5rem; }
 .mcp-steps code, #mcp-url { word-break: break-all; }
+
+/* --- Sous-menus de l'en-tête (Maintenance, utilisateur connecté) --- */
+.dropdown { position: relative; }
+.dropdown summary { list-style: none; cursor: pointer; display: flex; align-items: center; gap: 0.4rem; white-space: nowrap; }
+.dropdown summary::-webkit-details-marker { display: none; }
+.dropdown summary::after { content: ""; width: 0.38rem; height: 0.38rem; border-right: 2px solid currentColor; border-bottom: 2px solid currentColor; transform: translateY(-0.12rem) rotate(45deg); transition: transform 0.15s; }
+.dropdown[open] summary::after { transform: translateY(0.1rem) rotate(-135deg); }
+header.top nav .dropdown summary:hover { color: var(--accent); }
+header.top nav .dropdown summary[aria-current="page"] { font-weight: 600; text-decoration: underline 2px var(--accent); text-underline-offset: 0.45em; }
+.user-menu summary { padding: 0.35rem 0.6rem; border-radius: 6px; }
+.user-menu summary:hover, .user-menu[open] summary { background: rgb(255 255 255 / 0.12); }
+.dropdown-list { position: absolute; left: 0; top: calc(100% + 0.6rem); z-index: 2000; min-width: 12rem; display: flex; flex-direction: column; padding: 0.3rem; background: white; border: 1px solid var(--border); border-radius: 8px; box-shadow: 0 6px 20px rgb(0 0 0 / 0.15); }
+.user-menu .dropdown-list { left: auto; right: 0; top: calc(100% + 0.4rem); }
+.dropdown-list form { margin: 0; }
+header.top .dropdown-list a, .dropdown-list button { display: block; width: 100%; text-align: left; padding: 0.5rem 0.75rem; border: 0; border-radius: 5px; background: none; color: var(--text); font: inherit; font-weight: 400; text-decoration: none; cursor: pointer; }
+header.top .dropdown-list a:hover, .dropdown-list button:hover:not(:disabled) { background: var(--green-light); color: var(--text); }
+header.top .dropdown-list a[aria-current="page"] { font-weight: 600; text-decoration: none; }

@@ -59,7 +59,7 @@ docker compose logs -f app
 ## Connecter Claude (MCP)
 
 Connexion OAuth (spécification MCP) : il suffit d'ajouter l'adresse `https://agris.…/mcp` comme connecteur, puis
-de se connecter (Google) et de cliquer sur « Autoriser ». Les étapes sont rappelées sur **/compte**.
+de se connecter (Google) et de cliquer sur « Autoriser ». Les étapes sont rappelées sur **/compte** (menu de l'utilisateur → « Connexion LLM »).
 
 - **claude.ai / application Claude** : Paramètres → Connecteurs → Ajouter un connecteur personnalisé → coller l'adresse.
   Les serveurs de Claude appellent alors le CRM : l'application doit être joignable depuis Internet (pas l'instance de dev locale).
