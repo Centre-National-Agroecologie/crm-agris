@@ -81,7 +81,7 @@ Sous WSL avec le certificat mkcert, Claude Code doit faire confiance à l'autori
 Outils exposés :
 
 - Fermes : `search_farms` (dont fiches incomplètes ou à vérifier), `get_farm`, `create_farm`, `update_farm`, `import_farms` (import groupé avec simulation et détection de doublons)
-- Doublons : `find_duplicate_farms`, `merge_farms`, `mark_farms_distinct`
+- Doublons : `find_duplicate_farms`, `merge_farms`, `merge_persons`, `mark_farms_distinct`
 - Personnes (agriculteurs, conseillers) : `search_persons`, `get_person`, `create_person`, `update_person`, `link_person_to_farm`, `unlink_person_from_farm`
 - Conseillers (ou agriculteurs, `roles`) : `search_advisors` (multicritère, y compris sur les fermes suivies ou dont la personne est contact)
 - Structures : `list_structures`, `get_structure`, `create_structure`, `update_structure` (rattacher personnes et fermes)
@@ -152,7 +152,7 @@ Fait dans l'initialisation :
 - [x] Structures : liste, création, fiche modifiable ; liens personnes/fermes éditables depuis chaque fiche
 - [x] Serveur MCP + connexion OAuth (connecteur Claude en un clic) + jetons d'API (fermes, personnes, conseillers, structures, projets, historique)
 - [x] Suppression définitive d'une ferme ou d'une personne (fiche, liens et historique propre ; confirmation et motif, suppression notée dans l'historique des fiches liées), aussi via le MCP (`delete_farm`, `delete_person`, avec `confirm: true`)
-- [x] Dédoublonnage : paires candidates (téléphone, email, nom, agriculteur, GPS ; un nom identique dans un autre département ou un point approximatif ne comptent pas), choix champ par champ, fusion de l'historique et des liens, refus mémorisé
+- [x] Dédoublonnage : paires candidates (téléphone, email, nom, agriculteur, GPS ; un nom identique dans un autre département ou un point approximatif ne comptent pas), choix champ par champ, fusion de l'historique et des liens (un agriculteur présent sur les deux fermes n'a plus qu'une fiche), refus mémorisé
 - [x] Page « À compléter » : saisie en tableau des infos manquantes (adresse géocodée, téléphone, email, contact, description) et file « à vérifier », un seul bouton Enregistrer (Ctrl+S)
 - [x] Projets : liste, création, fiche (dates, description, fermes et personnes, carte, historique), filtre « projet » dans la recherche
 - [x] Recherche globale dans l'en-tête (raccourci « / ») et page de résultats

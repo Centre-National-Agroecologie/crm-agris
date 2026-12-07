@@ -35,6 +35,7 @@ th, td { text-align: left; padding: 0.5rem; border-bottom: 1px solid var(--borde
 .muted { color: var(--muted); }
 .badge-danger { color: var(--danger); font-weight: 600; }
 .error { color: var(--danger); }
+.notice { padding: 0.6rem 0.9rem; border-radius: 6px; background: var(--green-light); color: var(--green); }
 .review { background: #fff4d6; border: 1px solid #f0d58a; border-radius: 6px; padding: 0.5rem 0.75rem; }
 .badge-review { color: #9a6b00; font-size: 0.85rem; }
 /* --- Édition sur place --- */

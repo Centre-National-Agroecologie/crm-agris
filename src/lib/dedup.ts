@@ -3,7 +3,7 @@
  * refus de fusion mémorisé, et fusion (historique et liens fusionnés, champs choisis).
  */
 import { and, eq, inArray, isNull, sql } from "drizzle-orm";
-import { db } from "@/db";
+import { db, type Executor } from "@/db";
 import {
   advisorFarms,
   farmContacts,
@@ -13,14 +13,19 @@ import {
   farmStructures,
   farmTags,
   historySubjects,
+  personLinks,
   persons,
+  personStructures,
+  personTags,
   projectFarms,
+  projectPersons,
   tags,
   type Farm,
 } from "@/db/schema";
 import { syncPersonLocations } from "./person-location";
 import { recordEvent } from "./history";
 import { candidatePairs, isApproxPrecision, type FarmFingerprint } from "./dedup-rules";
+import { duplicateContactPairs, mergedPersonValues } from "./person-rules";
 
 /** Empreintes (nom, GPS, téléphones et emails de la ferme et de ses contacts) de toutes les fermes actives */
 export async function loadFarmFingerprints(): Promise<FarmFingerprint[]> {
@@ -185,6 +190,68 @@ export async function mergeFarms(keepId: number, removeId: number, choices: Merg
       },
       tx,
     );
-    await syncPersonLocations(contactIds, tx);
+    // Le même agriculteur avait une fiche par ferme : ses fiches sont réunies
+    const contacts = await tx
+      .select({ id: persons.id, firstName: persons.firstName, lastName: persons.lastName, email: persons.email, phone: persons.phone })
+      .from(farmContacts)
+      .innerJoin(persons, eq(persons.id, farmContacts.personId))
+      .where(eq(farmContacts.farmId, keepId));
+    const pairs = duplicateContactPairs(contacts);
+    for (const [keepPerson, removePerson] of pairs) await mergePersons(keepPerson, removePerson, ctx, tx);
+    const removed = new Set(pairs.map(([, r]) => r));
+    await syncPersonLocations(contactIds.filter((id) => !removed.has(id)), tx);
   });
+}
+
+/**
+ * Fusion de deux fiches d'une même personne : la fiche `removeId` est réunie dans `keepId` (fermes, conseils,
+ * structures, tags, projets, liens web, historique), ses informations complètent la fiche gardée, puis elle est
+ * supprimée. Un événement « merged » garde trace de la fiche fusionnée. Dans une transaction (`q`), l'appelant
+ * recalcule ensuite la localisation (`syncPersonLocations`).
+ */
+export async function mergePersons(keepId: number, removeId: number, ctx: Ctx, q?: Executor): Promise<void> {
+  if (keepId === removeId) throw new Error("Impossible de fusionner une personne avec elle-même");
+  if (!q) {
+    await db.transaction((tx) => mergePersons(keepId, removeId, ctx, tx));
+    return syncPersonLocations([keepId]);
+  }
+  const found = await q.select().from(persons).where(inArray(persons.id, [keepId, removeId]));
+  const keep = found.find((p) => p.id === keepId);
+  const other = found.find((p) => p.id === removeId);
+  if (!keep || !other) throw new Error("Personne introuvable");
+
+  const values = mergedPersonValues(keep, other);
+  if (Object.keys(values).length) await q.update(persons).set(values).where(eq(persons.id, keepId));
+
+  // Rôle et contact principal sur une ferme commune : on garde l'information de l'autre fiche si elle manque
+  const otherFarms = await q.select().from(farmContacts).where(eq(farmContacts.personId, removeId));
+  for (const fc of otherFarms) {
+    const onFarm = and(eq(farmContacts.farmId, fc.farmId), eq(farmContacts.personId, keepId));
+    if (fc.isPrimary) await q.update(farmContacts).set({ isPrimary: true }).where(onFarm);
+    if (fc.role) await q.update(farmContacts).set({ role: fc.role }).where(and(onFarm, isNull(farmContacts.role)));
+  }
+  for (const table of [farmContacts, personStructures, personTags, projectPersons]) {
+    await q.execute(sql`update ignore ${table} set person_id = ${keepId} where person_id = ${removeId}`);
+  }
+  await q.execute(sql`update ignore ${advisorFarms} set advisor_id = ${keepId} where advisor_id = ${removeId}`);
+  await q.update(personLinks).set({ personId: keepId }).where(eq(personLinks.personId, removeId));
+  await q.update(farms).set({ sourcePersonId: keepId }).where(eq(farms.sourcePersonId, removeId));
+  await q.execute(
+    sql`update ignore ${historySubjects} set subject_id = ${keepId} where subject_type = 'person' and subject_id = ${removeId}`,
+  );
+  await q.delete(historySubjects).where(and(eq(historySubjects.subjectType, "person"), eq(historySubjects.subjectId, removeId)));
+  await q.delete(persons).where(eq(persons.id, removeId)); // liens restés en double supprimés en cascade
+
+  const name = [other.firstName, other.lastName].filter(Boolean).join(" ");
+  await recordEvent(
+    {
+      subjects: [{ type: "person", id: keepId }],
+      kind: "merged",
+      text: `Fusion de la fiche en double « ${name} » (#${removeId}) dans cette fiche`,
+      data: { removedPerson: other },
+      authorId: ctx.authorId,
+      origin: ctx.origin,
+    },
+    q,
+  );
 }

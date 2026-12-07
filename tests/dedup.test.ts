@@ -29,6 +29,12 @@ test("candidatePairs ne renvoie chaque paire qu'une fois, triée par nombre de c
   expect(pairs[0]!.reasons).toEqual(["phone", "email", "name"]);
 });
 
+test("candidatePairs : une ferme avec deux contacts homonymes n'est pas son propre doublon", () => {
+  const same = { firstName: "Stéphane", lastName: "Billotte" };
+  const pairs = candidatePairs([farm({ id: 525, name: "SCEA de la Bussière", lat: 47.1, lng: 4.2, contacts: [same, same] })]);
+  expect(pairs).toEqual([]);
+});
+
 test("nom presque identique (faute de frappe), pas pour des noms courts ou différents", () => {
   expect(editDistance("monmusson", "montmussoon")).toBe(2);
   expect(similarNames("EARL du Haut Monmusson", "EARL du Haut Montmussoon")).toBe(true);

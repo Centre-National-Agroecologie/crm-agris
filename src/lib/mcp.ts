@@ -23,7 +23,7 @@ import { structureTypes } from "@/db/schema";
 import { createProject, getProject, projectUpdateSchema, searchProjects, updateProject } from "./projects";
 import { globalSearch } from "./search";
 import { importFarms, importSchema } from "./import";
-import { dismissDuplicate, listDuplicateCandidates, MERGEABLE_FIELDS, mergeFarms } from "./dedup";
+import { dismissDuplicate, listDuplicateCandidates, MERGEABLE_FIELDS, mergeFarms, mergePersons } from "./dedup";
 import { deleteFarm, deletePerson } from "./delete";
 
 /** Consignes envoyées à tout client MCP à la connexion */
@@ -355,7 +355,7 @@ export function buildMcpServer(user: User) {
     "merge_farms",
     {
       description:
-        "Fusionne removeId dans keepId (irréversible depuis l'outil : faire valider la paire et les valeurs gardées par l'utilisateur). Pour chaque champ, choices indique la valeur gardée : \"keep\" (ferme conservée) ou \"other\" ; par défaut celle de la ferme conservée, ou de l'autre si elle est vide. Contacts, tags, liens, projets, structures et historique sont réunis.",
+        "Fusionne removeId dans keepId (irréversible depuis l'outil : faire valider la paire et les valeurs gardées par l'utilisateur). Pour chaque champ, choices indique la valeur gardée : \"keep\" (ferme conservée) ou \"other\" ; par défaut celle de la ferme conservée, ou de l'autre si elle est vide. Contacts, tags, liens, projets, structures et historique sont réunis ; un même agriculteur présent sur les deux fermes (même nom et prénom, coordonnées compatibles) n'a plus qu'une fiche.",
       inputSchema: {
         keepId: z.number().int(),
         removeId: z.number().int(),
@@ -366,6 +366,20 @@ export function buildMcpServer(user: User) {
     async ({ keepId, removeId, choices }) => {
       await mergeFarms(keepId, removeId, choices ?? {}, ctx);
       return json({ merged: true, url: `${process.env.APP_URL}/fermes/${keepId}` });
+    },
+  );
+
+  server.registerTool(
+    "merge_persons",
+    {
+      description:
+        "Fusionne deux fiches d'une même personne : removeId est réuni dans keepId (fermes, conseils, structures, tags, projets, liens, historique), ses informations complètent les champs vides de keepId, puis la fiche removeId est supprimée. Irréversible : faire valider par l'utilisateur. Les homonymes d'une même ferme sont fusionnés automatiquement par merge_farms.",
+      inputSchema: { keepId: z.number().int(), removeId: z.number().int() },
+      annotations: { destructiveHint: true },
+    },
+    async ({ keepId, removeId }) => {
+      await mergePersons(keepId, removeId, ctx);
+      return json({ merged: true, url: `${process.env.APP_URL}/personnes/${keepId}` });
     },
   );
 

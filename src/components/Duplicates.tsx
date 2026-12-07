@@ -37,7 +37,7 @@ const ROWS: { label: string; fields: (keyof FarmDetail)[]; show?: (f: FarmDetail
 
 const display = (row: (typeof ROWS)[number], f: FarmDetail) => (row.show ? row.show(f) : String(f[row.fields[0]!] ?? ""));
 
-function PairCard({ pair, onDone }: { pair: Pair; onDone: () => Promise<void> }) {
+function PairCard({ pair, onDone }: { pair: Pair; onDone: (message?: { text: string; href: string }) => Promise<void> }) {
   // Par défaut on garde la fiche la plus riche en historique (à égalité, la plus ancienne)
   const [keep, setKeep] = useState<Side>(pair.b.eventCount > pair.a.eventCount ? "b" : "a");
   const [picked, setPicked] = useState<Record<string, Side>>({});
@@ -50,12 +50,12 @@ function PairCard({ pair, onDone }: { pair: Pair; onDone: () => Promise<void> })
   // Valeur retenue : choix explicite, sinon celle de la fiche conservée, sinon l'autre si la conservée est vide
   const chosen = (r: (typeof ROWS)[number]): Side => picked[r.label] ?? (display(r, farm[keep]) === "" ? other : keep);
 
-  async function decide(body: Record<string, unknown>) {
+  async function decide(body: Record<string, unknown>, message?: { text: string; href: string }) {
     setBusy(true);
     setError(null);
     try {
       await api("/api/duplicates", "POST", body);
-      await onDone();
+      await onDone(message);
     } catch (e) {
       setError((e as Error).message);
       setBusy(false);
@@ -65,7 +65,10 @@ function PairCard({ pair, onDone }: { pair: Pair; onDone: () => Promise<void> })
     const choices: Record<string, "keep" | "other"> = {};
     for (const r of differing) for (const f of r.fields) choices[f] = chosen(r) === keep ? "keep" : "other";
     if (!confirm(`Fusionner « ${farm[other].name} » dans « ${farm[keep].name} » ?`)) return;
-    return decide({ action: "merge", keepId: farm[keep].id, removeId: farm[other].id, choices });
+    return decide(
+      { action: "merge", keepId: farm[keep].id, removeId: farm[other].id, choices },
+      { text: `« ${farm[other].name} » a été fusionnée dans « ${farm[keep].name} ».`, href: `/fermes/${farm[keep].id}` },
+    );
   }
 
   const head = (s: Side) => (
@@ -133,7 +136,7 @@ function PairCard({ pair, onDone }: { pair: Pair; onDone: () => Promise<void> })
       </table>
       <p className="muted">
         {ROWS.length - differing.length} champ(s) identique(s) masqué(s). Contacts, conseillers, tags, structures, liens, projets et historique des deux fiches
-        sont réunis.
+        sont réunis. Un agriculteur présent sur les deux fiches (même nom et prénom, sans email ni téléphone différents) n'aura plus qu'une fiche.
       </p>
       <div className="inline-form">
         <button type="button" disabled={busy} onClick={merge}>
@@ -149,15 +152,31 @@ function PairCard({ pair, onDone }: { pair: Pair; onDone: () => Promise<void> })
 
 export default function Duplicates() {
   const [data, setData] = useState<Data | null>(null);
-  const load = async () => setData(await searchJson<Data>("/api/duplicates"));
+  const [done, setDone] = useState<{ text: string; href: string } | null>(null);
+  const load = async (message?: { text: string; href: string }) => {
+    setData(await searchJson<Data>("/api/duplicates"));
+    setDone(message ?? null);
+  };
   useEffect(() => {
     load();
   }, []);
 
   if (!data) return <p className="muted">Recherche des doublons…</p>;
-  if (!data.pairs.length) return <p>Aucun doublon probable. 🎉</p>;
+  const notice = done && (
+    <p className="notice">
+      {done.text} <a href={done.href}>Voir la fiche</a>
+    </p>
+  );
+  if (!data.pairs.length)
+    return (
+      <>
+        {notice}
+        <p>Aucun doublon probable. 🎉</p>
+      </>
+    );
   return (
     <>
+      {notice}
       <p>
         <strong>{data.total}</strong> paire{data.total > 1 ? "s" : ""} de fermes à examiner
         {data.total > data.pairs.length && ` (${data.pairs.length} affichées)`}.

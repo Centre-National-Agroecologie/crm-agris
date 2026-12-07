@@ -97,7 +97,9 @@ export function candidatePairs(prints: FarmFingerprint[]) {
   const buckets = new Map<string, number[]>();
   const add = (key: string, i: number) => {
     const list = buckets.get(key);
-    list ? list.push(i) : buckets.set(key, [i]);
+    // Une ferme peut tomber deux fois dans la même case (deux contacts homonymes) : pas de paire avec elle-même
+    if (!list) buckets.set(key, [i]);
+    else if (list.at(-1) !== i) list.push(i);
   };
   prints.forEach((p, i) => {
     p.phones.forEach((x) => add(`p:${x}`, i));
@@ -118,7 +120,7 @@ export function candidatePairs(prints: FarmFingerprint[]) {
       for (let j = i + 1; j < idx.length; j++) {
         const [a, b] = [prints[idx[i]!]!, prints[idx[j]!]!].sort((x, y) => x.id - y.id) as [FarmFingerprint, FarmFingerprint];
         const key = `${a.id}-${b.id}`;
-        if (seen.has(key)) continue;
+        if (a.id === b.id || seen.has(key)) continue;
         seen.add(key);
         const reasons = duplicateReasons(a, b);
         if (reasons.length) pairs.push({ a, b, reasons });
