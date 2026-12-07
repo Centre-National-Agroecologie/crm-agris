@@ -50,6 +50,8 @@ jobs:
           # Code déjà récupéré : le contexte git par défaut ne sait pas lire un dépôt SHA-256
           context: .
           push: true
+          build-args: |
+            APP_URL=https://agris.centre-national-agroecologie.fr
           tags: |
             ${{ env.IMAGE }}:latest
             ${{ env.IMAGE }}:${{ github.sha }}

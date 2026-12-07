@@ -5,8 +5,10 @@ COPY package.json bun.lock ./
 RUN bun install --frozen-lockfile
 
 FROM deps AS build
+# astro.config.mjs lit APP_URL au build (security.allowedDomains : confiance dans X-Forwarded-Proto du proxy)
+ARG APP_URL
 COPY . .
-RUN bun run build
+RUN test -n "$APP_URL" && bun run build
 
 FROM oven/bun:1-slim AS runtime
 WORKDIR /app
