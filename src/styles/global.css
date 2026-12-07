@@ -267,3 +267,11 @@ header.top.open .menu-toggle span:nth-child(1) { transform: translateY(6px) rota
 header.top.open .menu-toggle span:nth-child(2) { opacity: 0; }
 header.top.open .menu-toggle span:nth-child(3) { transform: translateY(-6px) rotate(-45deg); }
 header.top nav a[aria-current="page"] { font-weight: 700; text-decoration: underline; text-underline-offset: 0.3em; }
+
+/* Suppression définitive d'une fiche (bas de la carte Statut) */
+button.danger-outline { display: inline-flex; align-items: center; gap: 0.4rem; margin-top: 0.9rem; border-color: var(--danger); color: var(--danger); }
+button.danger-outline:hover { background: #fdf3f2; }
+.delete-confirm { margin-top: 0.75rem; padding: 0.75rem; border: 1px solid var(--danger); border-radius: 6px; background: #fdf3f2; display: flex; flex-direction: column; gap: 0.5rem; }
+.delete-confirm p { margin: 0; font-size: 0.875rem; }
+.delete-confirm .actions { display: flex; gap: 0.5rem; }
+button.danger { background: var(--danger); border-color: var(--danger); color: white; }

@@ -1,4 +1,5 @@
 import type { APIRoute } from "astro";
+import { deleteFarm } from "@/lib/delete";
 import { getFarm, updateFarm } from "@/lib/farms";
 import { errorResponse } from "@/lib/http";
 
@@ -13,6 +14,16 @@ export const PATCH: APIRoute = async ({ params, request, locals }) => {
   try {
     const { note, ...fields } = await request.json();
     return Response.json(await updateFarm(Number(params.id), fields, { authorId: locals.user!.id, note }));
+  } catch (e) {
+    return errorResponse(e);
+  }
+};
+
+/** Suppression définitive (confirmée dans l'interface) ; `note` facultative : motif noté sur les fiches liées */
+export const DELETE: APIRoute = async ({ params, request, locals }) => {
+  try {
+    const { note } = await request.json().catch(() => ({}));
+    return Response.json(await deleteFarm(Number(params.id), { authorId: locals.user!.id, note }));
   } catch (e) {
     return errorResponse(e);
   }

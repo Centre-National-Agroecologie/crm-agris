@@ -21,6 +21,7 @@ export const KIND_LABELS: Record<string, string> = {
   status_changed: "Statut",
   merged: "Fusion",
   imported: "Import",
+  deleted: "Suppression",
 };
 
 /** Ajout d'une personne : existante (autocomplétion) ou nouvelle (petit formulaire) */
@@ -113,20 +114,29 @@ export function HistoryPanel({
   );
 }
 
-/** Bloc statut : « ne plus solliciter » (avec raison) / réactiver, et signalement « à vérifier » */
+/** Bloc statut : « ne plus solliciter » (avec raison) / réactiver, signalement « à vérifier » et suppression définitive */
 export function StatusPanel({
   status,
   hasReviewNote,
   what,
   onPatch,
+  onDelete,
+  deleteWarning,
 }: {
   status: string;
   hasReviewNote: boolean;
   what: string;
   onPatch: (body: Record<string, unknown>) => Promise<unknown>;
+  /** Suppression définitive (motif facultatif) ; absent = pas de bouton */
+  onDelete?: (note: string) => Promise<unknown>;
+  /** Ce que la suppression efface et ce qu'elle garde, affiché avant de confirmer */
+  deleteWarning?: string;
 }) {
   // null : pas de saisie en cours ; chaîne : interrupteur « sollicitable » en cours de désactivation (raison demandée)
   const [reason, setReason] = useState<string | null>(null);
+  // null : pas de suppression en cours ; chaîne : motif de la suppression en cours de confirmation
+  const [deleting, setDeleting] = useState<string | null>(null);
+  const [deleteError, setDeleteError] = useState<string | null>(null);
   const active = status === "active";
   return (
     <section className="card">
@@ -164,6 +174,41 @@ export function StatusPanel({
           onChange={(v) => onPatch(v === "review" ? { reviewNote: "À vérifier" } : { reviewNote: "", note: "Vérifié" })}
         />
       </div>
+      {onDelete &&
+        (deleting === null ? (
+          <button type="button" className="secondary danger-outline" onClick={() => setDeleting("")}>
+            <Icon name="trash" />
+            Supprimer {what}…
+          </button>
+        ) : (
+          <form
+            className="delete-confirm"
+            onSubmit={async (e) => {
+              e.preventDefault();
+              setDeleteError(null);
+              try {
+                await onDelete(deleting);
+              } catch (err) {
+                setDeleteError((err as Error).message);
+              }
+            }}
+          >
+            <p>
+              <strong>Supprimer définitivement {what} ?</strong> {deleteWarning}
+            </p>
+            <p className="muted">Si {what} ne doit simplement plus être sollicitée, désactivez plutôt « Peut être sollicité ».</p>
+            <input autoFocus placeholder="Motif (facultatif : doublon, demande d'effacement…)" value={deleting} onChange={(e) => setDeleting(e.target.value)} />
+            {deleteError && <p className="error">{deleteError}</p>}
+            <div className="actions">
+              <button type="submit" className="danger">
+                Supprimer
+              </button>
+              <button type="button" className="secondary" onClick={() => setDeleting(null)}>
+                Annuler
+              </button>
+            </div>
+          </form>
+        ))}
     </section>
   );
 }

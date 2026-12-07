@@ -404,6 +404,7 @@ export const historyKinds = [
   "status_changed",
   "merged",
   "imported",
+  "deleted", // suppression d'une fiche liée (noté sur les fiches qui lui étaient liées)
 ] as const;
 
 export const historyEvents = mysqlTable(

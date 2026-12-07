@@ -271,7 +271,17 @@ export default function FarmSheet({ initial }: { initial: Farm }) {
 
         <aside className="sheet-side">
           {farm.lat != null && farm.lng != null && <FarmMap farms={[{ id: farm.id, name: farm.name, lat: farm.lat, lng: farm.lng }]} height={300} />}
-          <StatusPanel status={farm.status} hasReviewNote={!!farm.reviewNote} what="cette ferme" onPatch={patch} />
+          <StatusPanel
+            status={farm.status}
+            hasReviewNote={!!farm.reviewNote}
+            what="cette ferme"
+            onPatch={patch}
+            deleteWarning="La fiche, ses tags, liens, projets et son historique propre seront effacés. Les personnes (contacts, conseillers) sont conservées et la suppression est notée dans leur historique."
+            onDelete={async (note) => {
+              await api(`/api/farms/${farm.id}`, "DELETE", { note });
+              location.href = "/fermes";
+            }}
+          />
         </aside>
       </div>
     </div>

@@ -23,6 +23,7 @@ import { createProject, getProject, projectUpdateSchema, searchProjects, updateP
 import { globalSearch } from "./search";
 import { importFarms, importSchema } from "./import";
 import { dismissDuplicate, listDuplicateCandidates, MERGEABLE_FIELDS, mergeFarms } from "./dedup";
+import { deleteFarm, deletePerson } from "./delete";
 
 /** Consignes envoyées à tout client MCP à la connexion */
 const INSTRUCTIONS = `CRM des agriculteurs, conseillers et structures du Centre National d'Agroécologie.
@@ -56,7 +57,10 @@ Règles :
   Un agriculteur sans adresse propre est placé automatiquement au point de sa ferme (geoPrecision « ferme ») : inutile de recopier l'adresse de la ferme sur la personne.
 - Pour importer plusieurs fermes (fichier, liste), utiliser import_farms : d'abord en dryRun (défaut) pour présenter
   le plan et les doublons possibles à l'utilisateur, puis avec dryRun: false après validation.
-- Une ferme ou personne au statut do_not_contact ne doit pas être proposée pour une sollicitation.`;
+- Une ferme ou personne au statut do_not_contact ne doit pas être proposée pour une sollicitation.
+- Suppression (delete_farm, delete_person) : définitive, UNIQUEMENT sur demande explicite de l'utilisateur pour cette
+  fiche précise, après lui avoir rappelé ce qui sera effacé. Un doublon se traite par merge_farms (rien n'est perdu) ;
+  une ferme qui n'existe plus ou une personne à ne plus solliciter, par le statut do_not_contact.`;
 
 const json = (value: unknown) => ({ content: [{ type: "text" as const, text: JSON.stringify(value, null, 2) }] });
 
@@ -305,6 +309,31 @@ export function buildMcpServer(user: User) {
       annotations: { readOnlyHint: true },
     },
     async ({ limit }) => json(await listDuplicateCandidates(limit ?? 20)),
+  );
+
+  const deleteInput = {
+    id: z.number().int(),
+    /** Garde-fou : doit valoir true, après confirmation de l'utilisateur */
+    confirm: z.literal(true).describe("true uniquement après confirmation explicite de l'utilisateur pour cette fiche"),
+    note: z.string().optional().describe("Motif (doublon, demande d'effacement…), noté dans l'historique des fiches liées"),
+  };
+  server.registerTool(
+    "delete_farm",
+    {
+      description:
+        "Supprime DÉFINITIVEMENT une ferme : fiche, tags, liens, projets, fiches fusionnées dans celle-ci et historique propre (les événements partagés avec d'autres fiches restent). Les personnes sont conservées ; la suppression est notée dans l'historique des fiches liées. Uniquement sur demande explicite de l'utilisateur. Pour un doublon, préférer merge_farms ; pour une ferme qui n'existe plus, update_farm status do_not_contact.",
+      inputSchema: deleteInput,
+    },
+    async ({ id, note }) => json(await deleteFarm(id, { ...ctx, note })),
+  );
+  server.registerTool(
+    "delete_person",
+    {
+      description:
+        "Supprime DÉFINITIVEMENT une personne (agriculteur ou conseiller) : fiche, coordonnées, liens et historique propre (les événements partagés restent). Ses fermes sont conservées ; la suppression est notée dans leur historique. Uniquement sur demande explicite de l'utilisateur (ex. demande d'effacement). Pour une personne à ne plus solliciter, préférer update_person status do_not_contact.",
+      inputSchema: deleteInput,
+    },
+    async ({ id, note }) => json(await deletePerson(id, { ...ctx, note })),
   );
 
   server.registerTool(

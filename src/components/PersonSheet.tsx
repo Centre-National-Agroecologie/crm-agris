@@ -254,7 +254,17 @@ export default function PersonSheet({ initial }: { initial: Person }) {
 
         <aside className="sheet-side">
           {mapPoints.some((p) => p.lat != null) && <FarmMap farms={mapPoints} height={300} />}
-          <StatusPanel status={person.status} hasReviewNote={!!person.reviewNote} what="cette personne" onPatch={patch} />
+          <StatusPanel
+            status={person.status}
+            hasReviewNote={!!person.reviewNote}
+            what="cette personne"
+            onPatch={patch}
+            deleteWarning="La fiche, ses coordonnées, liens et son historique propre seront effacés. Ses fermes sont conservées et la suppression est notée dans leur historique."
+            onDelete={async (note) => {
+              await api(`/api/persons/${person.id}`, "DELETE", { note });
+              location.href = "/personnes";
+            }}
+          />
         </aside>
       </div>
     </div>

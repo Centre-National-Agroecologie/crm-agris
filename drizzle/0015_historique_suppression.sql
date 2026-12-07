@@ -1,0 +1,1 @@
+ALTER TABLE `history_events` MODIFY COLUMN `kind` enum('note','call','email','meeting','visit','created','updated','status_changed','merged','imported','deleted') NOT NULL DEFAULT 'note';

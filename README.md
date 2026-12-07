@@ -134,6 +134,7 @@ Fait dans l'initialisation :
 - [x] Fiche personne (agriculteur/conseiller) modifiable : coordonnées, localisation, structures, thématiques, fermes connues et carte, ajout d'une ferme depuis la fiche, liens (page Triple Performance…), projets, statut, historique ; sans adresse propre, la personne est placée au point de sa ferme (précision « ferme »)
 - [x] Structures : liste, création, fiche modifiable ; liens personnes/fermes éditables depuis chaque fiche
 - [x] Serveur MCP + jetons d'API (fermes, personnes, conseillers, structures, projets, historique)
+- [x] Suppression définitive d'une ferme ou d'une personne (fiche, liens et historique propre ; confirmation et motif, suppression notée dans l'historique des fiches liées), aussi via le MCP (`delete_farm`, `delete_person`, avec `confirm: true`)
 - [x] Dédoublonnage : paires candidates (téléphone, email, nom, agriculteur, GPS ; un nom identique dans un autre département ou un point approximatif ne comptent pas), choix champ par champ, fusion de l'historique et des liens, refus mémorisé
 - [x] Page « À compléter » : saisie en tableau des infos manquantes (adresse géocodée, téléphone, email, contact, description) et file « à vérifier », un seul bouton Enregistrer (Ctrl+S)
 - [x] Projets : liste, création, fiche (dates, description, fermes et personnes, carte, historique), filtre « projet » dans la recherche
