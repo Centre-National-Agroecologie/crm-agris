@@ -65,4 +65,7 @@ Les scripts de test ponctuels et les captures vont dans le répertoire temporair
   fiche : un numéro national est lu dans ce pays).
 - Les fonctions pures (testables sans base) sont isolées (`normalize.ts`, `dedup-rules.ts`) : y ajouter des tests.
 - Fermes fusionnées : jamais supprimées, `merged_into_id` renseigné ; les requêtes filtrent `merged_into_id IS NULL`.
+- **Charte graphique** du Centre National d'Agroécologie (site centre-national-agroecologie.fr) : couleurs en variables
+  `--cna-*` de `src/styles/global.css` (bleu-vert #063537, vert #2d7465, jaune #fab72a), titres en Calistoga, texte en
+  Inter (paquets @fontsource), logos SVG officiels dans `public/brand/` (dossier Drive « 2_logo CNA mai 2023 »). Utiliser les variables, pas de couleur en dur.
 - La saisie doit rester **très rapide** (exigence des specs) : autocomplétion partout, minimum de clics.

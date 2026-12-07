@@ -1,4 +1,6 @@
 ---
+import "@fontsource-variable/inter";
+import "@fontsource/calistoga";
 import "@/styles/global.css";
 import GlobalSearch from "@/components/GlobalSearch";
 /** wide : toute la largeur de la fenêtre (pages de recherche avec facettes, résultats et carte) */
@@ -21,11 +23,15 @@ const path = Astro.url.pathname;
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>{title} · CRM Agris</title>
+    <link rel="icon" href="/brand/embleme.svg" type="image/svg+xml" />
+    <link rel="icon" href="/brand/favicon-32.png" sizes="32x32" />
+    <link rel="apple-touch-icon" href="/brand/apple-touch-icon.png" />
+    <meta name="theme-color" content="#063537" />
   </head>
   <body>
     {user && (
       <header class="top">
-        <a class="brand" href="/">CRM Agris</a>
+        <a class="brand" href="/"><img src="/brand/embleme.svg" alt="" width="36" height="36" />CRM Agris</a>
         <nav id="menu">
           {links.map(([href, label]) => (
             <a href={href} aria-current={path.startsWith(href!) ? "page" : undefined}>{label}</a>

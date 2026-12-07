@@ -1,22 +1,36 @@
 :root {
-  --green: #2f6b3a;
-  --green-light: #e8f1e9;
-  --text: #1d2521;
-  --muted: #66706a;
-  --border: #d9dfdb;
-  --bg: #f7f8f6;
+  /* Charte du Centre National d'Agroécologie (centre-national-agroecologie.fr) */
+  --cna-ink: #063537; /* bleu-vert profond : texte, en-tête */
+  --cna-deep: #0a4143;
+  --cna-green: #2d7465; /* vert : liens, boutons */
+  --cna-yellow: #fab72a; /* jaune du logo : accents */
+  --cna-sage: #e4eac7; /* vert pâle */
+  --green: var(--cna-green);
+  --green-dark: #235c50;
+  --green-light: #e7efe9;
+  --accent: var(--cna-yellow);
+  --text: var(--cna-ink);
+  --muted: #5d6f6c;
+  --border: #d8e0dc;
+  --bg: #f9f9fb;
   --danger: #a3271f;
-  font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  --font-title: "Calistoga", Georgia, serif;
+  font-family: "Inter Variable", Inter, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
   color: var(--text);
   background: var(--bg);
+  letter-spacing: 0.005em;
 }
 * { box-sizing: border-box; }
 body { margin: 0; }
 a { color: var(--green); }
-header.top { display: flex; align-items: center; gap: 1.5rem; padding: 0.6rem 1.5rem; background: var(--green); color: white; }
+header.top { display: flex; align-items: center; gap: 1.5rem; padding: 0.5rem 1.5rem; background: var(--cna-ink); color: white; }
 header.top a { color: white; text-decoration: none; }
 header.top nav { display: flex; gap: 1rem; flex: 1; }
-header.top .brand { font-weight: 700; }
+header.top .brand { display: flex; align-items: center; gap: 0.55rem; font-family: var(--font-title); font-size: 1.25rem; white-space: nowrap; }
+header.top .brand img { width: 36px; height: 36px; }
+h1, h2, h3 { font-family: var(--font-title); font-weight: 400; letter-spacing: -0.01em; color: var(--cna-ink); }
+.login { max-width: 420px; margin: 10vh auto; text-align: center; }
+.login img { display: block; margin: 0.5rem auto 1.25rem; height: auto; }
 main { padding: 1.5rem; max-width: 1400px; margin: 0 auto; }
 main.wide { max-width: none; }
 h1 { margin-top: 0; }
@@ -24,6 +38,9 @@ input, select, textarea, button { font: inherit; }
 input, select, textarea { padding: 0.4rem 0.5rem; border: 1px solid var(--border); border-radius: 6px; width: 100%; background: white; }
 button, .button { padding: 0.45rem 0.9rem; border-radius: 6px; border: 1px solid var(--green); background: var(--green); color: white; cursor: pointer; text-decoration: none; display: inline-block; }
 button.secondary, .button.secondary { background: white; color: var(--green); }
+/* Survol : spécificité minimale (:where), les boutons particuliers définis plus loin gardent leur style */
+:where(button, .button):hover:not(:disabled) { background: var(--green-dark); }
+:where(button.secondary, .button.secondary):hover:not(:disabled) { background: var(--green-light); }
 label { display: block; font-size: 0.85rem; color: var(--muted); margin-bottom: 0.2rem; }
 .grid { display: grid; gap: 1rem; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); }
 .card { background: white; border: 1px solid var(--border); border-radius: 8px; padding: 1rem; }
@@ -259,7 +276,7 @@ input.create-name { flex: 1 1 14rem; font-size: 1.8rem; font-weight: 700; paddin
 .active-filters .facet-clear { margin-left: 0.4rem; }
 button.active-filter { display: inline-flex; align-items: center; gap: 0.4rem; padding: 0.15rem 0.35rem 0.15rem 0.65rem; border: 1px solid var(--green); border-radius: 999px; background: var(--green); color: white; font-size: 0.82rem; line-height: 1.5; }
 button.active-filter span { display: inline-flex; align-items: center; justify-content: center; width: 1.1rem; height: 1.1rem; border-radius: 50%; background: rgb(255 255 255 / 0.2); font-size: 0.9rem; line-height: 1; }
-button.active-filter:hover { background: #24552e; }
+button.active-filter:hover { background: var(--green-dark); }
 button.active-filter:hover span { background: rgb(255 255 255 / 0.4); }
 /* Bouton du menu (mobile uniquement) */
 .menu-toggle { display: none; flex-direction: column; justify-content: center; gap: 4px; width: 2.4rem; height: 2.2rem; padding: 0 0.55rem; border: 1px solid rgb(255 255 255 / 0.5); background: transparent; }
@@ -267,7 +284,8 @@ button.active-filter:hover span { background: rgb(255 255 255 / 0.4); }
 header.top.open .menu-toggle span:nth-child(1) { transform: translateY(6px) rotate(45deg); }
 header.top.open .menu-toggle span:nth-child(2) { opacity: 0; }
 header.top.open .menu-toggle span:nth-child(3) { transform: translateY(-6px) rotate(-45deg); }
-header.top nav a[aria-current="page"] { font-weight: 700; text-decoration: underline; text-underline-offset: 0.3em; }
+header.top nav a[aria-current="page"] { font-weight: 600; text-decoration: underline 2px var(--accent); text-underline-offset: 0.45em; }
+header.top nav a:hover { color: var(--accent); }
 
 /* Suppression définitive d'une fiche (bas de la carte Statut) */
 button.danger-outline { display: inline-flex; align-items: center; gap: 0.4rem; margin-top: 0.9rem; border-color: var(--danger); color: var(--danger); }

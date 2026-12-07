@@ -107,7 +107,7 @@ export default function FarmMap({
     markerById.current.clear();
     const located = farms.filter((f) => f.lat != null && f.lng != null);
     for (const f of located) {
-      const marker = L.circleMarker([f.lat!, f.lng!], { radius: 6, color: f.color ?? "#2f6b3a", fillOpacity: 0.8 })
+      const marker = L.circleMarker([f.lat!, f.lng!], { radius: 6, color: f.color ?? "#2d7465", fillOpacity: 0.8 })
         .bindPopup(`<a href="${f.href ?? `/fermes/${f.id}`}">${f.name.replace(/</g, "&lt;")}</a>`)
         .addTo(markers);
       markerById.current.set(f.id, marker);

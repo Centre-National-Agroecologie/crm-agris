@@ -5,7 +5,8 @@ const next = Astro.url.searchParams.get("next") ?? "/";
 const error = Astro.url.searchParams.get("error");
 ---
 <Layout title="Connexion">
-  <div class="card" style="max-width: 420px; margin: 10vh auto; text-align: center;">
+  <div class="card login">
+    <img src="/brand/logo-cna.svg" alt="Centre National d'Agroécologie" width="260" height="85" />
     <h1>CRM Agris</h1>
     <p class="muted">Base de données des agriculteurs et terrains d'expérimentation</p>
     {error && <p class="error">{error}</p>}
