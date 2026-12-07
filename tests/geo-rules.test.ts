@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { DEPARTMENT_SEATS, departmentSeat, inheritsFarmLocation, locationQueries, pickLocation, precisionWarning } from "../src/lib/geo-rules";
+import { DEPARTMENT_SEATS, departmentSeat, framingPoints, inheritsFarmLocation, locationQueries, pickLocation, precisionWarning } from "../src/lib/geo-rules";
 
 const r = (department: string | null, score: number, reliable = score >= 0.6) => ({ department, score, reliable });
 
@@ -74,5 +74,18 @@ describe("inheritsFarmLocation", () => {
     expect(inheritsFarmLocation({ lat: 48.1, geoPrecision: "commune" })).toBe(false);
     expect(inheritsFarmLocation({ lat: 48.1, geoPrecision: "adresse" })).toBe(false);
     expect(inheritsFarmLocation({ lat: 48.1, geoPrecision: null })).toBe(false);
+  });
+});
+
+describe("framingPoints : cadrage des cartes", () => {
+  const rennes = { lat: 48.11, lng: -1.68 };
+  const ajaccio = { lat: 41.93, lng: 8.74 };
+  const rabat = { lat: 34.02, lng: -6.83 };
+  const quebec = { lat: 46.81, lng: -71.21 };
+  test("les points étrangers ne dézooment pas une carte surtout française", () => {
+    expect(framingPoints([rennes, rabat, quebec, ajaccio])).toEqual([rennes, ajaccio]);
+  });
+  test("aucun point en France : tous les points", () => {
+    expect(framingPoints([rabat, quebec])).toEqual([rabat, quebec]);
   });
 });

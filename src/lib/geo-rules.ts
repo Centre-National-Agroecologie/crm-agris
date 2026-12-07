@@ -125,3 +125,19 @@ export function departmentSeat(department: string | null | undefined): { lat: nu
   const p = department ? DEPARTMENT_SEATS[department] : undefined;
   return p ? { lat: p[0], lng: p[1] } : null;
 }
+
+/** France métropolitaine (Corse comprise) : zone affichée par défaut sur les cartes */
+export const METROPOLITAN_FRANCE = { south: 41.3, west: -5.2, north: 51.1, east: 9.6 };
+
+const inMetropolitanFrance = (p: { lat: number; lng: number }) =>
+  p.lat >= METROPOLITAN_FRANCE.south && p.lat <= METROPOLITAN_FRANCE.north && p.lng >= METROPOLITAN_FRANCE.west && p.lng <= METROPOLITAN_FRANCE.east;
+
+/**
+ * Points sur lesquels cadrer une carte : ceux de France métropolitaine s'il y en a (la base est surtout française :
+ * quelques fermes au Maroc ou au Québec ne doivent pas dézoomer la carte sur le monde entier), sinon tous
+ * (résultats filtrés sur un autre pays, fiche d'une ferme étrangère).
+ */
+export function framingPoints<P extends { lat: number; lng: number }>(points: P[]): P[] {
+  const france = points.filter(inMetropolitanFrance);
+  return france.length ? france : points;
+}

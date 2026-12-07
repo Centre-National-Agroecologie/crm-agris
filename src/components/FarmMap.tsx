@@ -1,14 +1,18 @@
 import { useEffect, useRef, useState } from "react";
 import "leaflet/dist/leaflet.css";
 import type { BBox } from "@/lib/bbox";
+import { framingPoints, METROPOLITAN_FRANCE as FR } from "@/lib/geo-rules";
 
 type Point = { id: number; name: string; lat: number | null; lng: number | null; href?: string; color?: string };
 type Leaflet = typeof import("leaflet");
 
-const FRANCE: [number, number] = [46.6, 2.4];
+/** Vue par défaut : France métropolitaine entière */
+const showFrance = (m: import("leaflet").Map) => m.fitBounds([[FR.south, FR.west], [FR.north, FR.east]], { animate: false });
 
 /**
- * Carte de points (fermes par défaut, ou tout point avec `href`) — Leaflet + OpenStreetMap, centrée sur la France.
+ * Carte de points (fermes par défaut, ou tout point avec `href`) — Leaflet + OpenStreetMap.
+ * Cadrage par défaut sur les points de France métropolitaine (les fermes étrangères ne dézooment pas la carte),
+ * sur tous les points s'il n'y en a aucun en France ; ce cadrage n'active pas la recherche par la carte.
  *
  * Recherche par la carte (si `onAreaChange` est fourni) : quand l'utilisateur zoome ou déplace la carte, la zone
  * affichée devient un critère de recherche (`area`). Un bandeau sur la carte le signale ; le fermer annule ce critère
@@ -53,7 +57,7 @@ export default function FarmMap({
       programmatic.current = true;
       const a = areaRef.current;
       if (a) m.fitBounds([[a.south, a.west], [a.north, a.east]], { animate: false });
-      else m.setView(FRANCE, 6, { animate: false });
+      else showFrance(m);
       programmatic.current = false;
       L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png", {
         attribution: "© contributeurs OpenStreetMap",
@@ -112,8 +116,10 @@ export default function FarmMap({
       ignoreMovesUntil.current = Date.now() + 500;
       const a = areaRef.current;
       if (a) m.fitBounds([[a.south, a.west], [a.north, a.east]], { animate: false });
-      else if (located.length) m.fitBounds(L.latLngBounds(located.map((f) => [f.lat!, f.lng!])), { maxZoom: 12, padding: [20, 20], animate: false });
-      else m.setView(FRANCE, 6, { animate: false });
+      else if (located.length) {
+        const frame = framingPoints(located.map((f) => ({ lat: f.lat!, lng: f.lng! })));
+        m.fitBounds(L.latLngBounds(frame.map((f) => [f.lat, f.lng])), { maxZoom: 12, padding: [20, 20], animate: false });
+      } else showFrance(m);
     };
     if (hasArea) return;
     programmatic.current = true;
