@@ -6,7 +6,7 @@
 import { and, desc, eq, isNotNull } from "drizzle-orm";
 import { db, type Executor } from "@/db";
 import { farmLinks, personLinks } from "@/db/schema";
-import { detectLinkKind, isPrivateAddress, parseLinkPreview, type LinkKind, type LinkPreview } from "./link-rules";
+import { detectLinkKind, isPrivateAddress, needsPreview, parseLinkPreview, type LinkKind, type LinkPreview } from "./link-rules";
 
 const TIMEOUT_MS = 6000;
 const MAX_BYTES = 1_500_000;
@@ -97,19 +97,12 @@ export async function linkPreviewFields(url: string) {
 // les liens sans aperçu sont recalculés (au plus une tentative par jour en cas d'échec).
 // ---------------------------------------------------------------------------
 
-const RETRY_AFTER_MS = 24 * 3600_000;
-
 /** Tables de liens (mêmes colonnes d'aperçu) */
 const LINK_TABLES = { farm: farmLinks, person: personLinks } as const;
 export type LinkOwner = keyof typeof LINK_TABLES;
 
 type LinkRow = { id: number; url: string; title: string | null; previewFetchedAt: Date | null };
 
-/** Le lien doit-il être (re)lu ? Jamais lu, ou lu sans succès il y a plus d'un jour */
-export function needsPreview(l: Pick<LinkRow, "title" | "previewFetchedAt">, now = Date.now()): boolean {
-  if (!l.previewFetchedAt) return true;
-  return !l.title && now - l.previewFetchedAt.getTime() > RETRY_AFTER_MS;
-}
 
 /** Aperçu d'une URL : celui déjà en cache (lien d'une ferme ou d'une personne), sinon lu sur la page */
 export async function cachedPreviewFields(url: string, q: Executor = db) {

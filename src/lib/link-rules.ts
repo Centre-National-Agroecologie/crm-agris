@@ -111,3 +111,12 @@ export function isPrivateAddress(ip: string): boolean {
   const v6 = ip.toLowerCase();
   return v6 === "::" || v6 === "::1" || v6.startsWith("fc") || v6.startsWith("fd") || v6.startsWith("fe8") || v6.startsWith("fe9") || v6.startsWith("fea") || v6.startsWith("feb");
 }
+
+/** Délai avant de retenter la lecture d'un aperçu qui a échoué */
+const RETRY_AFTER_MS = 24 * 3600_000;
+
+/** Le lien doit-il être (re)lu ? Jamais lu, ou lu sans succès il y a plus d'un jour */
+export function needsPreview(l: { title: string | null; previewFetchedAt: Date | null }, now = Date.now()): boolean {
+  if (!l.previewFetchedAt) return true;
+  return !l.title && now - l.previewFetchedAt.getTime() > RETRY_AFTER_MS;
+}

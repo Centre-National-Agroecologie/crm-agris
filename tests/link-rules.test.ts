@@ -1,6 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { decodeEntities, detectLinkKind, displayDomain, isPrivateAddress, parseLinkPreview } from "../src/lib/link-rules";
-import { needsPreview } from "../src/lib/link-preview";
+import { decodeEntities, detectLinkKind, displayDomain, isPrivateAddress, needsPreview, parseLinkPreview } from "../src/lib/link-rules";
 
 describe("liens des fermes", () => {
   test("type déduit de l'URL", () => {
