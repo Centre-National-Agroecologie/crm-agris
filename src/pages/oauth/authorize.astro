@@ -1,0 +1,66 @@
+---
+/**
+ * Autorisation OAuth d'un client MCP (Claude…). Page protégée par la session : un utilisateur non connecté passe
+ * d'abord par la connexion Google, puis revient ici. Un clic sur « Autoriser » renvoie Claude avec un code
+ * d'autorisation à usage unique (PKCE obligatoire).
+ */
+import Layout from "@/layouts/Layout.astro";
+import { createAuthorizationCode, getClient } from "@/lib/oauth";
+import { redirectLabel, redirectUriMatches } from "@/lib/oauth-rules";
+
+const user = Astro.locals.user!;
+const q = Astro.url.searchParams;
+const client = await getClient(q.get("client_id"));
+const redirectUri = q.get("redirect_uri") ?? (client?.redirectUris.length === 1 ? client.redirectUris[0] : null);
+
+// Client ou URI de redirection inconnus : on ne redirige surtout pas, on affiche l'erreur
+let error: string | null = null;
+if (!client) error = "Application inconnue : supprimez le connecteur dans Claude et ajoutez-le à nouveau.";
+else if (!redirectUri || !redirectUriMatches(client.redirectUris, redirectUri)) error = "Adresse de retour non autorisée pour cette application.";
+
+/** Retour vers le client avec les paramètres donnés (et `state`) */
+function back(params: Record<string, string>) {
+  const target = new URL(redirectUri!);
+  for (const [k, v] of Object.entries(params)) target.searchParams.set(k, v);
+  const state = q.get("state");
+  if (state) target.searchParams.set("state", state);
+  target.searchParams.set("iss", process.env.APP_URL ?? Astro.url.origin);
+  return new Response(null, { status: 303, headers: { location: target.toString() } });
+}
+
+if (!error) {
+  if (q.get("response_type") !== "code") return back({ error: "unsupported_response_type" });
+  if (!q.get("code_challenge") || (q.get("code_challenge_method") ?? "S256") !== "S256") {
+    return back({ error: "invalid_request", error_description: "PKCE (code_challenge S256) obligatoire" });
+  }
+  if (Astro.request.method === "POST") {
+    const form = await Astro.request.formData();
+    if (form.get("decision") !== "allow") return back({ error: "access_denied", error_description: "Accès refusé par l'utilisateur" });
+    const code = await createAuthorizationCode({ clientId: client!.id, userId: user.id, redirectUri: redirectUri!, codeChallenge: q.get("code_challenge")! });
+    return back({ code });
+  }
+}
+---
+<Layout title="Autoriser l'accès">
+  <div class="card" style="max-width: 480px; margin: 10vh auto;">
+    {error ? (
+      <>
+        <h1>Connexion impossible</h1>
+        <p class="error">{error}</p>
+      </>
+    ) : (
+      <>
+        <h1>Autoriser {client!.name} ?</h1>
+        <p>
+          <strong>{client!.name}</strong> ({redirectLabel(redirectUri!)}) demande à accéder au CRM Agris en votre nom
+          (<strong>{user.email}</strong>) : consulter, créer et modifier les fiches fermes, personnes, structures et projets.
+        </p>
+        <p class="muted">Les modifications faites par Claude sont notées dans l'historique à votre nom. Vous pourrez retirer cet accès à tout moment depuis la page <a href="/compte">Mon compte</a>.</p>
+        <form method="post" style="display: flex; gap: 0.5rem; margin-top: 1rem;">
+          <button type="submit" name="decision" value="allow">Autoriser</button>
+          <button type="submit" name="decision" value="deny" class="secondary">Refuser</button>
+        </form>
+      </>
+    )}
+  </div>
+</Layout>

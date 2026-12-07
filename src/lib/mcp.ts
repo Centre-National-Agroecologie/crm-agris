@@ -6,7 +6,7 @@
  * Ajouter un outil : un `server.registerTool(...)` qui appelle le service métier de src/lib.
  */
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
-import { and, eq, isNull } from "drizzle-orm";
+import { and, eq, gt, isNull, or } from "drizzle-orm";
 import { z } from "zod";
 import { db } from "@/db";
 import { apiTokens, tagCategories, users, type User } from "@/db/schema";
@@ -72,7 +72,14 @@ export async function userFromApiToken(authorization: string | null): Promise<Us
     .select({ user: users, tokenId: apiTokens.id })
     .from(apiTokens)
     .innerJoin(users, eq(users.id, apiTokens.userId))
-    .where(and(eq(apiTokens.tokenHash, hash), isNull(apiTokens.revokedAt)));
+    .where(
+      and(
+        eq(apiTokens.tokenHash, hash),
+        isNull(apiTokens.revokedAt),
+        // Jetons OAuth : une heure, renouvelés par le client ; jetons créés sur /compte : sans expiration
+        or(isNull(apiTokens.expiresAt), gt(apiTokens.expiresAt, new Date())),
+      ),
+    );
   if (!row) return null;
   await db.update(apiTokens).set({ lastUsedAt: new Date() }).where(eq(apiTokens.id, row.tokenId));
   return row.user;

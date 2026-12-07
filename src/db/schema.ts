@@ -88,11 +88,43 @@ export const loginTokens = mysqlTable(
 );
 
 /** Jetons d'API personnels, utilisés par le serveur MCP (Claude) */
+/**
+ * Clients OAuth du MCP (Claude…), inscrits automatiquement par enregistrement dynamique (RFC 7591) :
+ * l'utilisateur n'a qu'à ajouter l'URL /mcp comme connecteur, puis autoriser l'accès après connexion.
+ */
+export const oauthClients = mysqlTable("oauth_clients", {
+  /** client_id public, aléatoire */
+  id: varchar("id", { length: 64 }).primaryKey(),
+  name: varchar("name", { length: 255 }).notNull(),
+  redirectUris: json("redirect_uris").$type<string[]>().notNull(),
+  createdAt: createdAt(),
+});
+
+/** Codes d'autorisation OAuth (à usage unique, quelques minutes, PKCE obligatoire) */
+export const oauthCodes = mysqlTable("oauth_codes", {
+  /** SHA-256 du code */
+  id: varchar("id", { length: 64 }).primaryKey(),
+  clientId: varchar("client_id", { length: 64 }).notNull().references(() => oauthClients.id, { onDelete: "cascade" }),
+  userId: fk("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+  redirectUri: text("redirect_uri").notNull(),
+  codeChallenge: varchar("code_challenge", { length: 128 }).notNull(),
+  expiresAt: datetime("expires_at").notNull(),
+  usedAt: datetime("used_at"),
+});
+
+/**
+ * Jetons d'accès au MCP : créés à la main sur /compte (sans expiration), ou par OAuth (une ligne par connexion
+ * autorisée : jeton d'accès court renouvelé avec le jeton de renouvellement, qui change à chaque fois).
+ */
 export const apiTokens = mysqlTable("api_tokens", {
   id: id(),
   userId: fk("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
   name: varchar("name", { length: 255 }).notNull(),
   tokenHash: varchar("token_hash", { length: 64 }).notNull().unique(),
+  /** Connexion OAuth : client, expiration du jeton d'accès, SHA-256 du jeton de renouvellement */
+  clientId: varchar("client_id", { length: 64 }).references(() => oauthClients.id, { onDelete: "cascade" }),
+  expiresAt: datetime("expires_at"),
+  refreshHash: varchar("refresh_hash", { length: 64 }).unique(),
   createdAt: createdAt(),
   lastUsedAt: timestamp("last_used_at"),
   revokedAt: timestamp("revoked_at"),

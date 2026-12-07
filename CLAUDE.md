@@ -30,6 +30,11 @@ navigateur (Playwright, Chrome headless) :
 3. Le lien est **à usage unique** et expire (15 min par défaut) : en créer un nouveau pour chaque navigateur lancé.
    Jetons hachés en base (table `login_tokens`, `src/lib/auth.ts`).
 
+Connexion OAuth du MCP (connecteur Claude) : parcours testable en ligne de commande (inscription `/oauth/register`,
+lien de connexion avec `--next "/oauth/authorize?…"`, POST `decision=allow` avec l'en-tête `Origin`, `/oauth/token`).
+Derrière Traefik, `security.allowedDomains` (astro.config.mjs, hôte de `APP_URL`) est indispensable : sans lui,
+tout POST de formulaire reçoit 403 (vérification d'origine https/http).
+
 Les scripts de test ponctuels et les captures vont dans le répertoire temporaire de la session, pas dans le dépôt.
 
 ## Conventions

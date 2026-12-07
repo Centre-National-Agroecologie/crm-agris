@@ -1,8 +1,20 @@
 import { defineMiddleware } from "astro:middleware";
 import { SESSION_COOKIE, validateSession } from "@/lib/auth";
 
-/** Routes accessibles sans session (le MCP a sa propre authentification par jeton) */
-const PUBLIC = [/^\/login$/, /^\/auth\//, /^\/mcp$/, /^\/api\/health$/, /^\/_astro\//, /^\/favicon/];
+/**
+ * Routes accessibles sans session : le MCP a sa propre authentification par jeton, et les points d'entrée OAuth
+ * sont appelés par Claude lui-même (/oauth/authorize, lui, exige la session : c'est l'utilisateur qui autorise).
+ */
+const PUBLIC = [
+  /^\/login$/,
+  /^\/auth\//,
+  /^\/mcp$/,
+  /^\/\.well-known\//,
+  /^\/oauth\/(register|token|revoke)$/,
+  /^\/api\/health$/,
+  /^\/_astro\//,
+  /^\/favicon/,
+];
 
 export const onRequest = defineMiddleware(async (context, next) => {
   const token = context.cookies.get(SESSION_COOKIE)?.value;

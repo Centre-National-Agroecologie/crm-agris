@@ -113,6 +113,13 @@
       "when": 1796640928443,
       "tag": "0015_historique_suppression",
       "breakpoints": true
+    },
+    {
+      "idx": 16,
+      "version": "5",
+      "when": 1796641324826,
+      "tag": "0016_oauth_mcp",
+      "breakpoints": true
     }
   ]
 }

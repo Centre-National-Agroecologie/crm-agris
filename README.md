@@ -12,7 +12,7 @@ et la mémoire de nos interactions avec eux. Spécifications : [`Specifications 
 | Connexion | Google Workspace uniquement (OAuth/OIDC via `arctic`, restreint au domaine) |
 | Géocodage | Géoplateforme IGN (ex-API Adresse), gratuit sans clé |
 | Carte | Leaflet + OpenStreetMap |
-| Claude | Serveur MCP HTTP sur `/mcp`, jetons personnels créés depuis `/compte` |
+| Claude | Serveur MCP HTTP sur `/mcp`, connexion OAuth (connecteur Claude) ou jeton personnel créé depuis `/compte` |
 | Mails | SMTP (Mailpit en dev, Brevo en prod) |
 | Dev | Docker Compose : app, MySQL, DBGate, Mailpit, Traefik (reverse proxy HTTPS) |
 
@@ -57,8 +57,22 @@ docker compose logs -f app
 
 ## Connecter Claude (MCP)
 
-1. Se connecter à l'application, aller sur **/compte**, créer un jeton.
-2. `claude mcp add --transport http agris https://agris.…/mcp --header "Authorization: Bearer <jeton>"`
+Connexion OAuth (spécification MCP) : il suffit d'ajouter l'adresse `https://agris.…/mcp` comme connecteur, puis
+de se connecter (Google) et de cliquer sur « Autoriser ». Les étapes sont rappelées sur **/compte**.
+
+- **claude.ai / application Claude** : Paramètres → Connecteurs → Ajouter un connecteur personnalisé → coller l'adresse.
+  Les serveurs de Claude appellent alors le CRM : l'application doit être joignable depuis Internet (pas l'instance de dev locale).
+- **Claude Code** : `claude mcp add --transport http agris https://agris.…/mcp`, puis `/mcp` → agris → Authenticate.
+
+Fonctionnement (`src/lib/oauth.ts`, règles pures dans `oauth-rules.ts`) : `/mcp` répond 401 avec
+`WWW-Authenticate: Bearer resource_metadata=…` ; le client lit `/.well-known/oauth-protected-resource` et
+`/.well-known/oauth-authorization-server`, s'inscrit seul (`/oauth/register`, RFC 7591), envoie l'utilisateur sur
+`/oauth/authorize` (session CRM exigée, page « Autoriser »), échange le code contre des jetons (`/oauth/token`, PKCE S256
+obligatoire). Jeton d'accès d'une heure, jeton de renouvellement changé à chaque usage ; chaque connexion est une ligne
+de `api_tokens`, révocable sur /compte. Seuls les hash des codes et jetons sont stockés.
+
+Pour un script ou un client sans OAuth : jeton manuel créé sur /compte (section « Avancé »), passé en
+`--header "Authorization: Bearer <jeton>"`.
 
 Sous WSL avec le certificat mkcert, Claude Code doit faire confiance à l'autorité locale :
 `export NODE_EXTRA_CA_CERTS=/mnt/c/Users/<vous>/AppData/Local/mkcert/rootCA.pem` avant de lancer `claude`.
@@ -110,9 +124,10 @@ src/
     history.ts        Historique des interactions (automatique + manuel)
     dedup*.ts         Détection de doublons, refus mémorisés, fusion
     auth.ts           Google Workspace + sessions
+    oauth*.ts         OAuth du MCP (connecteur Claude : inscription, autorisation, jetons)
     mcp.ts            Outils MCP
     normalize.ts      Téléphones, emails, noms, départements
-  pages/              Pages Astro et routes API (/api/*, /mcp, /auth/*)
+  pages/              Pages Astro et routes API (/api/*, /mcp, /auth/*, /oauth/*, /.well-known/*)
   components/         Îlots React (recherche, carte, formulaire de création)
 drizzle/              Migrations SQL générées
 scripts/              migrate, seed, deploy, dev-certs
@@ -133,7 +148,7 @@ Fait dans l'initialisation :
 - [x] Personnes (menu « Personnes », ex-« Conseillers ») : recherche multicritère (texte libre aussi dans la fonction, la présentation, les notes et l'historique, extrait affiché) avec filtre de rôle (conseillers, agriculteurs), thématiques, structures, départements, « fermes ayant… » (suivies ou dont la personne est contact), en liste et carte, avec nombre de fermes et dernière interaction ; `/conseillers` redirige vers `/personnes?role=advisor`
 - [x] Fiche personne (agriculteur/conseiller) modifiable : coordonnées, localisation, structures, thématiques, fermes connues et carte, ajout d'une ferme depuis la fiche, liens (page Triple Performance…), projets, statut, historique ; sans adresse propre, la personne est placée au point de sa ferme (précision « ferme »)
 - [x] Structures : liste, création, fiche modifiable ; liens personnes/fermes éditables depuis chaque fiche
-- [x] Serveur MCP + jetons d'API (fermes, personnes, conseillers, structures, projets, historique)
+- [x] Serveur MCP + connexion OAuth (connecteur Claude en un clic) + jetons d'API (fermes, personnes, conseillers, structures, projets, historique)
 - [x] Suppression définitive d'une ferme ou d'une personne (fiche, liens et historique propre ; confirmation et motif, suppression notée dans l'historique des fiches liées), aussi via le MCP (`delete_farm`, `delete_person`, avec `confirm: true`)
 - [x] Dédoublonnage : paires candidates (téléphone, email, nom, agriculteur, GPS ; un nom identique dans un autre département ou un point approximatif ne comptent pas), choix champ par champ, fusion de l'historique et des liens, refus mémorisé
 - [x] Page « À compléter » : saisie en tableau des infos manquantes (adresse géocodée, téléphone, email, contact, description) et file « à vérifier », un seul bouton Enregistrer (Ctrl+S)

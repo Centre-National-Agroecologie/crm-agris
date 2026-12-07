@@ -275,3 +275,7 @@ button.danger-outline:hover { background: #fdf3f2; }
 .delete-confirm p { margin: 0; font-size: 0.875rem; }
 .delete-confirm .actions { display: flex; gap: 0.5rem; }
 button.danger { background: var(--danger); border-color: var(--danger); color: white; }
+
+/* Page Mon compte : étapes de connexion de Claude */
+.mcp-steps li { margin-bottom: 0.5rem; }
+.mcp-steps code, #mcp-url { word-break: break-all; }
