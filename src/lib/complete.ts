@@ -27,6 +27,7 @@ export async function listFarmsToComplete(input: FarmSearch) {
         postalCode: farms.postalCode,
         city: farms.city,
         department: farms.department,
+        country: farms.country,
         lat: farms.lat,
         lng: farms.lng,
         phone: farms.phone,

@@ -56,7 +56,13 @@ Les scripts de test ponctuels et les captures vont dans le répertoire temporair
   Personne sans localisation propre (aucun point, ou chef-lieu du département) : point de la ferme dont elle est
   contact, `geoPrecision` = `ferme` (`syncPersonLocations`, `src/lib/person-location.ts`), à rappeler après tout
   changement de lien personne–ferme ou de point d'une ferme.
-- Téléphones stockés en E.164, emails en minuscules : toujours passer par `src/lib/normalize.ts`.
+- **International** : le CRM n'est pas limité à la France (fermes, personnes, structures). `country` = code ISO
+  (FR par défaut), `department` seulement en France (`departmentFor`), `region` (province, État) ailleurs. Règles pures
+  dans `src/lib/countries.ts` (noms, `placeLabel` pour afficher un lieu, indicatifs téléphoniques). Géocodage : IGN en
+  France, Nominatim ailleurs (1 requête/s), repli commune → région → pays. Un contact sans commune propre prend le pays
+  de sa ferme. Ne jamais écarter une ferme d'un import parce qu'elle est hors de France.
+- Téléphones stockés en E.164, emails en minuscules : toujours passer par `src/lib/normalize.ts` (avec le pays de la
+  fiche : un numéro national est lu dans ce pays).
 - Les fonctions pures (testables sans base) sont isolées (`normalize.ts`, `dedup-rules.ts`) : y ajouter des tests.
 - Fermes fusionnées : jamais supprimées, `merged_into_id` renseigné ; les requêtes filtrent `merged_into_id IS NULL`.
 - La saisie doit rester **très rapide** (exigence des specs) : autocomplétion partout, minimum de clics.

@@ -23,6 +23,9 @@ import {
 import { diff, listEvents, recordEvent } from "./history";
 import { containsTerm, historyMatch, matchExcerpts, type SearchMatch } from "./text-search";
 import { departmentFromPostalCode, emptyToNull, normalizeEmail, normalizePhone, strictEmail, strictPhone } from "./normalize";
+import { DEFAULT_COUNTRY, isFrance } from "./countries";
+import { countryField } from "./country-field";
+export { countryField };
 import { bboxSchema } from "./bbox";
 import { refreshMissingPreviews, withPreviews } from "./link-preview";
 import { geoPrecisions } from "./geo-rules";
@@ -40,6 +43,8 @@ export const farmSearchSchema = z.object({
   q: z.string().trim().optional(),
   tagIds: z.array(z.coerce.number().int()).default([]),
   departments: z.array(z.string()).default([]),
+  /** Pays (codes ISO) */
+  countries: z.array(z.string()).default([]),
   structureId: z.coerce.number().int().optional(),
   advisorId: z.coerce.number().int().optional(),
   /** La ferme participe à l'un de ces projets */
@@ -84,6 +89,7 @@ function buildWhere(f: z.output<typeof farmSearchSchema>): SQL | undefined {
     );
   }
   if (f.departments.length) conds.push(inArray(farms.department, f.departments));
+  if (f.countries.length) conds.push(inArray(farms.country, f.countries));
   if (f.bbox) conds.push(sql`${farms.lat} between ${f.bbox.south} and ${f.bbox.north} and ${farms.lng} between ${f.bbox.west} and ${f.bbox.east}`);
   if (f.toReview) conds.push(sql`${farms.reviewNote} is not null`);
   if (f.tagIds.length) {
@@ -135,6 +141,8 @@ export async function searchFarms(input: FarmSearch) {
       name: farms.name,
       city: farms.city,
       department: farms.department,
+      country: farms.country,
+      region: farms.region,
       description: farms.description,
       particularities: farms.particularities,
       equipment: farms.equipment,
@@ -213,7 +221,7 @@ export async function farmFacets(input: FarmSearch) {
   const f = farmSearchSchema.parse(input);
   const where = buildWhere(f);
   const matching = db.select({ id: farms.id }).from(farms).where(where);
-  const [tagCounts, deptCounts, projectCounts] = await Promise.all([
+  const [tagCounts, deptCounts, projectCounts, countryCounts] = await Promise.all([
     db
       .select({ id: tags.id, name: tags.name, category: tags.category, count: sql<number>`count(*)` })
       .from(farmTags)
@@ -234,8 +242,15 @@ export async function farmFacets(input: FarmSearch) {
       .where(inArray(projectFarms.farmId, matching))
       .groupBy(projects.id, projects.name)
       .orderBy(asc(projects.name)),
+    db
+      .select({ country: farms.country, count: sql<number>`count(*)` })
+      .from(farms)
+      .where(where)
+      .groupBy(farms.country)
+      .orderBy(sql`count(*) desc`),
   ]);
   return {
+    countries: countryCounts.map((c) => ({ ...c, count: Number(c.count) })),
     tags: Object.fromEntries(tagCategories.map((c) => [c, tagCounts.filter((t) => t.category === c).map((t) => ({ ...t, count: Number(t.count) }))])),
     departments: deptCounts.map((d) => ({ ...d, count: Number(d.count) })),
     projects: projectCounts.map((p) => ({ ...p, count: Number(p.count) })),
@@ -274,6 +289,12 @@ export async function getFarm(id: number) {
 /** Date ISO (2025-01-09 ou 2025-01-09T10:00:00Z) — une chaîne pour rester représentable en JSON Schema (MCP) */
 export const isoDate = z.union([z.iso.date(), z.iso.datetime({ offset: true })]).describe("Date ISO, ex. 2025-01-09");
 
+/** Département : France seulement (ignoré ailleurs) ; en France, déduit du code postal quand il est donné */
+export function departmentFor(country: string | null | undefined, postalCode: string | null | undefined, department: string | null | undefined) {
+  if (!isFrance(country)) return null;
+  return departmentFromPostalCode(postalCode) ?? department ?? null;
+}
+
 export const personInput = z.object({
   /** Personne existante ; sinon elle est créée (ou retrouvée par email/téléphone + nom) */
   id: z.number().int().optional(),
@@ -292,6 +313,9 @@ export const farmCreateSchema = z.object({
   postalCode: z.string().optional(),
   city: z.string().optional(),
   inseeCode: z.string().optional(),
+  country: countryField.optional(),
+  /** Hors de France : région, province ou État */
+  region: z.string().optional(),
   /** Point GPS ; s'il manque, il est calculé à partir de l'adresse, même partielle (commune, département) */
   lat: z.number().optional(),
   lng: z.number().optional(),
@@ -334,8 +358,9 @@ export const farmCreateSchema = z.object({
 });
 export type FarmCreate = z.input<typeof farmCreateSchema>;
 
-export async function upsertPerson(q: Executor, p: z.output<typeof personInput> & { isAdvisor?: boolean }, authorId: number | null): Promise<number> {
-  const existing = p.id ?? (await findSamePerson(p, q));
+/** country : pays de la ferme ou de la fiche d'origine (lecture du téléphone, pays d'une personne créée) */
+export async function upsertPerson(q: Executor, p: z.output<typeof personInput> & { isAdvisor?: boolean }, authorId: number | null, country: string = DEFAULT_COUNTRY): Promise<number> {
+  const existing = p.id ?? (await findSamePerson(p, q, country));
   if (existing) {
     // Rôles ajoutés seulement s'ils sont indiqués explicitement (jamais retirés ici)
     if (p.isAdvisor || p.isFarmer) await q.update(persons).set({ ...(p.isAdvisor ? { isAdvisor: true } : {}), ...(p.isFarmer ? { isFarmer: true } : {}) }).where(eq(persons.id, existing));
@@ -344,8 +369,9 @@ export async function upsertPerson(q: Executor, p: z.output<typeof personInput> 
   const [res] = await q.insert(persons).values({
     firstName: p.firstName || null,
     lastName: p.lastName,
-    phone: normalizePhone(p.phone),
+    phone: normalizePhone(p.phone, country),
     email: normalizeEmail(p.email),
+    country,
     isAdvisor: p.isAdvisor ?? false,
     isFarmer: p.isFarmer ?? false,
     createdBy: authorId,
@@ -364,12 +390,13 @@ export async function upsertTag(t: number | { category: (typeof tagCategories)[n
 
 export async function createFarm(input: FarmCreate, ctx: { authorId: number | null; origin?: string }) {
   const data = farmCreateSchema.parse(input);
-  const location = { department: departmentFromPostalCode(data.postalCode) ?? data.department, lat: data.lat, lng: data.lng, geoPrecision: data.geoPrecision ?? null };
+  const country = data.country ?? DEFAULT_COUNTRY;
+  const location = { country, department: departmentFor(country, data.postalCode, data.department), lat: data.lat, lng: data.lng, geoPrecision: data.geoPrecision ?? null };
   // Hors transaction : appel réseau au géocodeur
   Object.assign(location, await completeLocation(null, { ...data, ...location }));
   const links = await withPreviews(data.links);
   return db.transaction(async (tx) => {
-    const sourcePersonId = data.source ? await upsertPerson(tx, data.source, ctx.authorId) : null;
+    const sourcePersonId = data.source ? await upsertPerson(tx, data.source, ctx.authorId, country) : null;
     const [res] = await tx.insert(farms).values({
       name: data.name,
       description: data.description,
@@ -377,13 +404,14 @@ export async function createFarm(input: FarmCreate, ctx: { authorId: number | nu
       postalCode: data.postalCode,
       city: data.city,
       inseeCode: data.inseeCode,
+      region: isFrance(country) ? null : data.region || null,
       ...location,
       sizeHa: data.sizeHa,
       uth: data.uth,
       particularities: data.particularities,
       equipment: data.equipment,
       email: normalizeEmail(data.email),
-      phone: normalizePhone(data.phone),
+      phone: normalizePhone(data.phone, country),
       reviewNote: data.reviewNote || null,
       sourcePersonId,
       createdBy: ctx.authorId,
@@ -392,7 +420,7 @@ export async function createFarm(input: FarmCreate, ctx: { authorId: number | nu
 
     const contactIds: number[] = [];
     for (const [i, c] of data.contacts.entries()) {
-      const personId = await upsertPerson(tx, c, ctx.authorId);
+      const personId = await upsertPerson(tx, c, ctx.authorId, country);
       contactIds.push(personId);
       await tx.insert(farmContacts).values({ farmId, personId, isPrimary: i === 0 });
     }
@@ -444,9 +472,10 @@ export async function suggestTags(category: (typeof tagCategories)[number] | und
 export async function findSamePerson(
   p: { firstName?: string | null; lastName: string; email?: string | null; phone?: string | null },
   q: Executor = db,
+  country: string = DEFAULT_COUNTRY,
 ): Promise<number | null> {
   const email = normalizeEmail(p.email);
-  const phone = normalizePhone(p.phone);
+  const phone = normalizePhone(p.phone, country);
   if (!email && !phone) return null;
   const candidates = await q
     .select({ id: persons.id, firstName: persons.firstName, lastName: persons.lastName })
@@ -461,8 +490,23 @@ export { projects, structures };
 // Mise à jour (champs simples + ajout de tags), historisée
 // ---------------------------------------------------------------------------
 
+/**
+ * Département et région cohérents avec le pays lors d'une modification : le département ne vaut qu'en France
+ * (déduit du code postal), la région qu'ailleurs. Changer de pays efface le champ qui n'a plus de sens.
+ */
+export function locationValues(country: string, f: { country?: string; postalCode?: string; department?: string; region?: string }) {
+  const out: { department?: string | null; region?: string | null } = {};
+  if (!isFrance(country)) {
+    if (f.country !== undefined || f.department !== undefined || f.postalCode !== undefined) out.department = null;
+  } else {
+    if (f.postalCode !== undefined) out.department = departmentFromPostalCode(f.postalCode) ?? (f.department || null);
+    if (f.country !== undefined || f.region !== undefined) out.region = null;
+  }
+  return out;
+}
+
 export const farmUpdateSchema = farmCreateSchema
-  .pick({ name: true, description: true, address: true, postalCode: true, city: true, inseeCode: true, department: true, lat: true, lng: true, geoPrecision: true, sizeHa: true, uth: true, particularities: true, equipment: true, email: true, phone: true })
+  .pick({ name: true, description: true, address: true, postalCode: true, city: true, inseeCode: true, department: true, country: true, region: true, lat: true, lng: true, geoPrecision: true, sizeHa: true, uth: true, particularities: true, equipment: true, email: true, phone: true })
   .partial()
   .extend({
     // null efface la valeur
@@ -489,15 +533,16 @@ export type FarmUpdate = z.input<typeof farmUpdateSchema>;
 
 export async function updateFarm(id: number, input: FarmUpdate, ctx: { authorId: number | null; origin?: string; note?: string }) {
   const { addTags, removeTagIds, addLinks, removeLinkIds, addProjects, removeProjectIds, addStructures, removeStructureIds, ...fields } = farmUpdateSchema.parse(input);
+  const [current] = await db.select().from(farms).where(eq(farms.id, id));
+  const country = fields.country ?? current?.country ?? DEFAULT_COUNTRY;
   const values = {
     ...emptyToNull(fields),
-    ...(fields.postalCode !== undefined ? { department: departmentFromPostalCode(fields.postalCode) ?? fields.department } : {}),
+    ...locationValues(country, fields),
     ...(fields.email !== undefined ? { email: strictEmail(fields.email) } : {}),
-    ...(fields.phone !== undefined ? { phone: strictPhone(fields.phone) } : {}),
+    ...(fields.phone !== undefined ? { phone: strictPhone(fields.phone, country) } : {}),
     ...(fields.reviewNote !== undefined ? { reviewNote: fields.reviewNote || null } : {}),
   };
   // Point recalculé si absent ou si l'adresse change (hors transaction : appel réseau au géocodeur)
-  const [current] = await db.select().from(farms).where(eq(farms.id, id));
   if (current) Object.assign(values, await completeLocation(current, values));
   const newLinks = await withPreviews(addLinks ?? []);
   return db.transaction(async (tx) => {

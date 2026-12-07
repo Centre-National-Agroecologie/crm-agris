@@ -1,5 +1,6 @@
 /** Fiche structure modifiable sur place : informations, membres (personnes), fermes rattachées, carte, historique */
 import { useState } from "react";
+import { countryName, isFrance } from "@/lib/countries";
 import type { getStructure } from "@/lib/structures";
 import FarmMap from "./FarmMap";
 import { api, Autocomplete, Editable } from "./inputs";
@@ -54,8 +55,18 @@ export default function StructureSheet({ initial, typeLabels }: { initial: Struc
           ))}
         </select>
         <span>
-          <Icon name="pin" /> <Editable value={structure.city} placeholder="Commune" onSave={field("city")} /> (
-          <Editable value={structure.department} placeholder="dépt" onSave={field("department")} />)
+          <Icon name="pin" /> <Editable value={structure.city} placeholder="Commune" onSave={field("city")} />{" "}
+          {isFrance(structure.country) ? (
+            <>
+              (<Editable value={structure.department} placeholder="dépt" onSave={field("department")} />)
+            </>
+          ) : (
+            <>
+              (<Editable value={structure.region} placeholder="région" onSave={field("region")} />)
+            </>
+          )}
+          {" · "}
+          <Editable value={countryName(structure.country)} placeholder="France" onSave={field("country")} />
         </span>
         <span>
           <Editable value={structure.website} placeholder="Site web" onSave={field("website")} />

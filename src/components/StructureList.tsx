@@ -2,11 +2,12 @@
  * Recherche de structures, sur le modèle de la recherche de fermes : critères à gauche (type, département),
  * recherche plein texte au-dessus des résultats en cartes. Création et export dans l'en-tête.
  */
+import { placeLabel } from "@/lib/countries";
 import { useEffect, useState } from "react";
 import { FacetList } from "./Facets";
 import { ActiveFilters, Icon, SearchBox, SearchHeader, searchJson } from "./shared";
 
-type StructureItem = { id: number; name: string; type: string; city: string | null; department: string | null; website: string | null; personCount: number; farmCount: number };
+type StructureItem = { id: number; name: string; type: string; city: string | null; department: string | null; country: string; region: string | null; website: string | null; personCount: number; farmCount: number };
 
 /** Valeurs d'un critère avec leur nombre de résultats */
 function countBy<T>(items: T[], key: (t: T) => string | null) {
@@ -77,7 +78,7 @@ export default function StructureList({ typeLabels }: { typeLabels: Record<strin
                 <div className="result-meta">
                   <span>
                     <Icon name="pin" />
-                    {[s.city, s.department && `(${s.department})`].filter(Boolean).join(" ") || <span className="muted">localisation inconnue</span>}
+                    {placeLabel(s) || <span className="muted">localisation inconnue</span>}
                   </span>
                 </div>
                 <div className="result-stats">

@@ -8,6 +8,7 @@ import { createFarm, farmCreateSchema, findSamePerson } from "./farms";
 import { duplicateReasons, isApproxPrecision, type DuplicateReason, type FarmFingerprint } from "./dedup-rules";
 import { loadFarmFingerprints } from "./dedup";
 import { departmentFromPostalCode, normalizeEmail, normalizePhone } from "./normalize";
+import { DEFAULT_COUNTRY } from "./countries";
 
 const onDuplicateSchema = z.enum(["skip", "create"]);
 
@@ -43,7 +44,8 @@ export type ImportLine = {
 };
 
 function fingerprintOf(item: Item, id: number): FarmFingerprint {
-  const phones = [item.phone, ...item.contacts.map((c) => c.phone)].map(normalizePhone).filter((v): v is string => !!v);
+  const country = item.country ?? DEFAULT_COUNTRY;
+  const phones = [item.phone, ...item.contacts.map((c) => c.phone)].map((p) => normalizePhone(p, country)).filter((v): v is string => !!v);
   const emails = [item.email, ...item.contacts.map((c) => c.email)].map(normalizeEmail).filter((v): v is string => !!v);
   const contacts = item.contacts.map((c) => ({ firstName: c.firstName ?? null, lastName: c.lastName }));
   return {
@@ -51,7 +53,8 @@ function fingerprintOf(item: Item, id: number): FarmFingerprint {
     name: item.name,
     lat: item.lat ?? null,
     lng: item.lng ?? null,
-    department: departmentFromPostalCode(item.postalCode) ?? item.department ?? null,
+    department: departmentFromPostalCode(item.postalCode, country) ?? (country === DEFAULT_COUNTRY ? item.department : null) ?? null,
+    country,
     approxPoint: isApproxPrecision(item.geoPrecision),
     phones,
     emails,

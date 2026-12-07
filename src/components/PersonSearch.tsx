@@ -2,6 +2,7 @@
  * Recherche multicritère des personnes : rôle (conseillers, agriculteurs), texte, thématiques, structures, départements
  * (de la personne ou de ses fermes), et « fermes ayant… » (ateliers, cultures, leviers). Liste et carte.
  */
+import { countryName, placeLabel } from "@/lib/countries";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { formatBBox, type BBox } from "@/lib/bbox";
 import { FacetList } from "./Facets";
@@ -19,6 +20,8 @@ type PersonItem = {
   phone: string | null;
   city: string | null;
   department: string | null;
+  country: string;
+  region: string | null;
   lat: number | null;
   lng: number | null;
   status: string;
@@ -36,9 +39,9 @@ type PersonItem = {
   match: { source: string; text: string } | null;
 };
 type Facet = { id: number; name: string; count: number };
-type Facets = { roles: { key: PersonRole; label: string; count: number }[]; tags: (Facet & { category: string })[]; structures: Facet[]; departments: { department: string | null; count: number }[] };
+type Facets = { roles: { key: PersonRole; label: string; count: number }[]; tags: (Facet & { category: string })[]; structures: Facet[]; departments: { department: string | null; count: number }[]; countries: { country: string; count: number }[] };
 type TagOption = { id: number; name: string; category: string };
-type Filters = { roles: PersonRole[]; q: string; tagIds: number[]; structureIds: number[]; departments: string[]; farmTags: TagOption[]; toReview: boolean; includeInactive: boolean; bbox: BBox | null };
+type Filters = { roles: PersonRole[]; q: string; tagIds: number[]; structureIds: number[]; departments: string[]; countries: string[]; farmTags: TagOption[]; toReview: boolean; includeInactive: boolean; bbox: BBox | null };
 
 const CATEGORY_LABELS: Record<string, string> = { atelier: "atelier", culture: "culture", levier: "levier", elevage: "élevage", sol: "sol", label: "label" };
 
@@ -49,6 +52,7 @@ function toQuery(f: Filters, offset = 0) {
   f.tagIds.forEach((t) => p.append("tagIds", String(t)));
   f.structureIds.forEach((s) => p.append("structureIds", String(s)));
   f.departments.forEach((d) => p.append("departments", d));
+  f.countries.forEach((c) => p.append("countries", c));
   f.farmTags.forEach((t) => p.append("farmTagIds", String(t.id)));
   if (f.toReview) p.set("toReview", "1");
   if (f.includeInactive) p.set("includeInactive", "1");
@@ -69,7 +73,7 @@ function PersonCard({
   onToggle: (key: "structureIds" | "tagIds", id: number) => void;
   onHover: (id: number | null) => void;
 }) {
-  const place = [a.city, a.department && `(${a.department})`].filter(Boolean).join(" ");
+  const place = placeLabel(a);
   const chip = (key: "structureIds" | "tagIds", t: { id: number; name: string }, primary = false) => (
     <button type="button" key={`${key}-${t.id}`} className={`chip ${primary ? "primary" : ""} ${filters[key].includes(t.id) ? "active" : ""}`} title="Filtrer sur ce critère" onClick={() => onToggle(key, t.id)}>
       {t.name}
@@ -144,7 +148,7 @@ function PersonCard({
 }
 
 export default function PersonSearch({ initialRoles = [] }: { initialRoles?: PersonRole[] }) {
-  const [filters, setFilters] = useState<Filters>({ roles: initialRoles, q: "", tagIds: [], structureIds: [], departments: [], farmTags: [], toReview: false, includeInactive: false, bbox: null });
+  const [filters, setFilters] = useState<Filters>({ roles: initialRoles, q: "", tagIds: [], structureIds: [], departments: [], countries: [], farmTags: [], toReview: false, includeInactive: false, bbox: null });
   const [items, setItems] = useState<PersonItem[]>([]);
   const [total, setTotal] = useState(0);
   const [nextOffset, setNextOffset] = useState<number | null>(0);
@@ -193,7 +197,7 @@ export default function PersonSearch({ initialRoles = [] }: { initialRoles?: Per
     return () => obs.disconnect();
   }, [nextOffset, loading, loadPage]);
 
-  const toggle = <K extends "tagIds" | "structureIds" | "departments">(key: K, value: Filters[K][number]) =>
+  const toggle = <K extends "tagIds" | "structureIds" | "departments" | "countries">(key: K, value: Filters[K][number]) =>
     setFilters((f) => {
       const list = f[key] as (typeof value)[];
       return { ...f, [key]: list.includes(value) ? list.filter((v) => v !== value) : [...list, value] };
@@ -215,6 +219,7 @@ export default function PersonSearch({ initialRoles = [] }: { initialRoles?: Per
     ...filters.structureIds.map((id) => ({ key: `s${id}`, label: structureLabels.get(id, `Structure n° ${id}`), onRemove: () => toggle("structureIds", id) })),
     ...filters.tagIds.map((id) => ({ key: `t${id}`, label: tagLabels.get(id, `Thématique n° ${id}`), onRemove: () => toggle("tagIds", id) })),
     ...filters.departments.map((d) => ({ key: `d${d}`, label: `Département ${d}`, onRemove: () => toggle("departments", d) })),
+    ...filters.countries.map((c) => ({ key: `c${c}`, label: countryName(c), onRemove: () => toggle("countries", c) })),
     ...(filters.toReview ? [{ key: "review", label: "À vérifier seulement", onRemove: () => setFilters((f) => ({ ...f, toReview: false })) }] : []),
     ...(filters.includeInactive ? [{ key: "inactive", label: "Avec « ne plus solliciter »", onRemove: () => setFilters((f) => ({ ...f, includeInactive: false })) }] : []),
     ...(filters.bbox ? [{ key: "bbox", label: "Zone de la carte", onRemove: () => setFilters((f) => ({ ...f, bbox: null })) }] : []),
@@ -260,6 +265,15 @@ export default function PersonSearch({ initialRoles = [] }: { initialRoles?: Per
                 selected={filters.departments}
                 onToggle={(d) => toggle("departments", d)}
               />
+              {(facets.countries.length > 1 || filters.countries.length > 0) && (
+                <FacetList
+                  title="Pays"
+                  max={12}
+                  values={facets.countries.map((c) => ({ key: c.country, label: countryName(c.country), count: c.count }))}
+                  selected={filters.countries}
+                  onToggle={(c) => toggle("countries", c)}
+                />
+              )}
             </>
           )}
           <section className="facet facet-options">
@@ -274,7 +288,7 @@ export default function PersonSearch({ initialRoles = [] }: { initialRoles?: Per
 
         <section>
           <SearchBox value={filters.q} onChange={(q) => setFilters({ ...filters, q })} placeholder="Rechercher une personne (nom, email, structure, commune, notes, historique…)" count={`${total} personne${total > 1 ? "s" : ""}`} />
-          <ActiveFilters filters={active} onClear={() => setFilters((f) => ({ ...f, roles: [], tagIds: [], structureIds: [], departments: [], farmTags: [], toReview: false, includeInactive: false, bbox: null }))} />
+          <ActiveFilters filters={active} onClear={() => setFilters((f) => ({ ...f, roles: [], tagIds: [], structureIds: [], departments: [], countries: [], farmTags: [], toReview: false, includeInactive: false, bbox: null }))} />
 
 
           <div className="result-grid">

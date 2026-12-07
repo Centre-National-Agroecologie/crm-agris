@@ -143,8 +143,12 @@ export const farms = mysqlTable(
     address: varchar("address", { length: 500 }),
     postalCode: varchar("postal_code", { length: 10 }),
     city: varchar("city", { length: 255 }),
-    /** Code département (ex. "35", "2A", "971"), déduit du géocodage */
+    /** Code département (ex. "35", "2A", "971"), déduit du géocodage ; France seulement */
     department: varchar("department", { length: 3 }),
+    /** Pays (ISO 3166-1 alpha-2) ; le CRM fonctionne partout, France par défaut */
+    country: varchar("country", { length: 2 }).notNull().default("FR"),
+    /** Hors de France : région, province ou État (texte libre) */
+    region: varchar("region", { length: 255 }),
     /** Code INSEE de la commune */
     inseeCode: varchar("insee_code", { length: 5 }),
     lat: decimal("lat", { precision: 9, scale: 6, mode: "number" }),
@@ -175,6 +179,7 @@ export const farms = mysqlTable(
   (t) => [
     index("farms_name_idx").on(t.name),
     index("farms_department_idx").on(t.department),
+    index("farms_country_idx").on(t.country),
     index("farms_status_idx").on(t.status),
     index("farms_phone_idx").on(t.phone),
     index("farms_email_idx").on(t.email),
@@ -231,6 +236,8 @@ export const persons = mysqlTable(
     city: varchar("city", { length: 255 }),
     postalCode: varchar("postal_code", { length: 10 }),
     department: varchar("department", { length: 3 }),
+    country: varchar("country", { length: 2 }).notNull().default("FR"),
+    region: varchar("region", { length: 255 }),
     lat: decimal("lat", { precision: 9, scale: 6, mode: "number" }),
     lng: decimal("lng", { precision: 9, scale: 6, mode: "number" }),
     /** Précision du point calculé automatiquement (adresse, rue, lieu-dit, commune, département) ; null = point saisi */
@@ -315,6 +322,8 @@ export const structures = mysqlTable(
     website: varchar("website", { length: 2048 }),
     city: varchar("city", { length: 255 }),
     department: varchar("department", { length: 3 }),
+    country: varchar("country", { length: 2 }).notNull().default("FR"),
+    region: varchar("region", { length: 255 }),
     createdAt: createdAt(),
     updatedAt: updatedAt(),
   },

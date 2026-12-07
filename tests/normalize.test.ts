@@ -20,7 +20,8 @@ describe("normalizePhone", () => {
 
 test("formatPhone", () => {
   expect(formatPhone("+33612345678")).toBe("06 12 34 56 78");
-  expect(formatPhone("+32470123456")).toBe("+32470123456");
+  expect(formatPhone("+32470123456")).toBe("+32 470 12 34 56");
+  expect(formatPhone("+999123")).toBe("+999123"); // indicatif inconnu : tel quel
 });
 
 test("normalizeEmail", () => {

@@ -12,6 +12,7 @@ et la mémoire de nos interactions avec eux. Spécifications : [`Specifications 
 | Connexion | Google Workspace uniquement (OAuth/OIDC via `arctic`, restreint au domaine) |
 | Géocodage | Géoplateforme IGN (ex-API Adresse), gratuit sans clé |
 | Carte | Leaflet + OpenStreetMap |
+| Géocodage | IGN Géoplateforme (France), Nominatim / OpenStreetMap (autres pays) |
 | Claude | Serveur MCP HTTP sur `/mcp`, connexion OAuth (connecteur Claude) ou jeton personnel créé depuis `/compte` |
 | Mails | SMTP (Mailpit en dev, Brevo en prod) |
 | Dev | Docker Compose : app, MySQL, DBGate, Mailpit, Traefik (reverse proxy HTTPS) |
@@ -140,6 +141,7 @@ Fait dans l'initialisation :
 
 - [x] Modèle de données complet (fermes, personnes agri/conseillers, structures, tags, projets, historique, doublons, HubSpot)
 - [x] Connexion Google Workspace, sessions
+- [x] International : fermes, personnes et structures dans n'importe quel pays (pays, région/province, téléphone lu selon le pays, géocodage OpenStreetMap hors de France, filtre Pays dans les recherches, colonnes Région et Pays dans les exports)
 - [x] Recherche fermes : texte libre aussi dans la description, le parc matériel, les particularités et l'historique (extrait affiché dans le résultat), facettes avec compteurs (dont projets), scroll infini, carte permanente de tous les résultats, filtres dans l'URL, export Excel
 - [x] Création d'une fiche (ferme, personne, structure, projet) : on saisit le nom (fiches au nom proche proposées pour éviter les doublons), puis tout se complète sur la fiche
 - [x] Pages de recherche (fermes, personnes, structures, projets) au même format : critères à gauche, recherche plein texte au-dessus des résultats en cartes, carte (fermes, personnes), export Excel des résultats et bouton de création en haut à droite ; sur mobile, seulement la recherche et les résultats

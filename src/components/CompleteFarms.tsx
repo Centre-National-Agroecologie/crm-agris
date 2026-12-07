@@ -3,6 +3,7 @@
  * On saisit directement dans les cases (Tab pour passer à la suivante), puis un seul bouton
  * Enregistrer (ou Ctrl+S) envoie toutes les fiches modifiées.
  */
+import { placeLabel } from "@/lib/countries";
 import { useCallback, useEffect, useState } from "react";
 import type { listFarmsToComplete } from "@/lib/complete";
 import { formatPhone } from "@/lib/normalize";
@@ -172,7 +173,7 @@ export default function CompleteFarms() {
                     {row.name}
                   </a>
                   <div className="muted">
-                    {[row.city, row.department && `(${row.department})`].filter(Boolean).join(" ")}
+                    {placeLabel(row)}
                     {row.contacts.length > 0 && ` · ${row.contacts.map(fullName).join(", ")}`}
                   </div>
                   {errors[row.id] && <div className="error">{errors[row.id]}</div>}

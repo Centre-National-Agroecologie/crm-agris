@@ -5,12 +5,13 @@ import { and, asc, eq, inArray, like, or, sql } from "drizzle-orm";
 import { z } from "zod";
 import { db } from "@/db";
 import { advisorFarms, farmContacts, farms, personLinks, persons, personStructures, personTags, projectPersons, tags } from "@/db/schema";
-import { farmCreateSchema, findSamePerson, isoDate, personInput, upsertPerson, upsertTag } from "./farms";
+import { countryField, departmentFor, farmCreateSchema, findSamePerson, isoDate, locationValues, personInput, upsertPerson, upsertTag } from "./farms";
+import { DEFAULT_COUNTRY, isFrance } from "./countries";
 import { completeLocation } from "./geocode";
 import { syncPersonLocations } from "./person-location";
 import { refreshMissingPreviews, withPreviews } from "./link-preview";
 import { diff, listEvents, recordEvent } from "./history";
-import { departmentFromPostalCode, emptyToNull, normalizePhone, strictEmail, strictPhone } from "./normalize";
+import { emptyToNull, normalizePhone, strictEmail, strictPhone } from "./normalize";
 import { findOrCreateProject } from "./projects";
 import { historyMatch, matchExcerpts, type SearchMatch } from "./text-search";
 import { findOrCreateStructure, structureRef } from "./structures";
@@ -118,6 +119,8 @@ export const personCreateSchema = personInput.omit({ id: true }).extend({
   city: z.string().optional(),
   postalCode: z.string().optional(),
   department: farmCreateSchema.shape.department,
+  country: countryField.optional(),
+  region: z.string().optional(),
   lat: z.number().optional(),
   lng: z.number().optional(),
   geoPrecision: farmCreateSchema.shape.geoPrecision,
@@ -137,10 +140,16 @@ export const personCreateSchema = personInput.omit({ id: true }).extend({
 /** Crée une personne, ou complète celle qui existe déjà (même email/téléphone et même nom). */
 export async function createPerson(input: z.input<typeof personCreateSchema>, ctx: Ctx) {
   const data = personCreateSchema.parse(input);
-  const existing = await findSamePerson(data);
-  const id = existing ?? (await upsertPerson(db, data, ctx.authorId));
+  const country = data.country ?? DEFAULT_COUNTRY;
+  const existing = await findSamePerson(data, db, country);
+  const id = existing ?? (await upsertPerson(db, data, ctx.authorId, country));
   // Complète la fiche (sans écraser l'existant par du vide)
-  const location = data.postalCode ? { department: departmentFromPostalCode(data.postalCode) ?? data.department } : data.department ? { department: data.department } : {};
+  const department = departmentFor(country, data.postalCode, data.department);
+  const location = {
+    ...(data.country ? { country } : {}),
+    ...(department ? { department } : {}),
+    ...(!isFrance(country) && data.region ? { region: data.region } : {}),
+  };
   const extra = Object.fromEntries(
     Object.entries({
       isAdvisor: data.isAdvisor || undefined,
@@ -201,6 +210,8 @@ export const personUpdateSchema = z.object({
   city: z.string().optional(),
   postalCode: z.string().optional(),
   department: farmCreateSchema.shape.department,
+  country: countryField.optional(),
+  region: z.string().optional(),
   // null efface la valeur
   lat: z.number().nullable().optional(),
   lng: z.number().nullable().optional(),
@@ -220,15 +231,16 @@ export const personUpdateSchema = z.object({
 
 export async function updatePerson(id: number, input: z.input<typeof personUpdateSchema>, ctx: Ctx & { note?: string }) {
   const { addTags, removeTagIds, addStructures, removeStructureIds, addProjects, removeProjectIds, addLinks, removeLinkIds, ...data } = personUpdateSchema.parse(input);
+  const [current] = await db.select().from(persons).where(eq(persons.id, id));
+  const country = data.country ?? current?.country ?? DEFAULT_COUNTRY;
   const values = {
     ...emptyToNull(data),
-    ...(data.postalCode !== undefined ? { department: departmentFromPostalCode(data.postalCode) ?? data.department } : {}),
+    ...locationValues(country, data),
     ...(data.reviewNote !== undefined ? { reviewNote: data.reviewNote || null } : {}),
-    ...(data.phone !== undefined ? { phone: strictPhone(data.phone) } : {}),
+    ...(data.phone !== undefined ? { phone: strictPhone(data.phone, country) } : {}),
     ...(data.email !== undefined ? { email: strictEmail(data.email) } : {}),
   };
   // Point recalculé si absent ou si la localisation change (hors transaction : appel réseau au géocodeur)
-  const [current] = await db.select().from(persons).where(eq(persons.id, id));
   if (current) Object.assign(values, await completeLocation(current, values));
   // Aperçu des nouveaux liens (hors transaction : lecture des pages)
   const newLinks = await withPreviews(addLinks ?? []);

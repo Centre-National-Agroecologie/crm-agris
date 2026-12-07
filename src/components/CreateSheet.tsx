@@ -3,6 +3,7 @@
  * à saisir. Pendant la saisie, les fiches existantes au nom proche sont proposées (éviter les doublons).
  * Entrée crée la fiche, qui s'ouvre aussitôt : tout le reste (contacts, adresse, tags…) se saisit sur place.
  */
+import { placeLabel } from "@/lib/countries";
 import { useEffect, useState } from "react";
 import { api } from "./inputs";
 import { searchJson } from "./shared";
@@ -31,8 +32,8 @@ const CONFIGS: Record<CreateKind, Config> = {
     title: "Nouvelle ferme",
     fields: [{ key: "name", placeholder: "Nom de la ferme", required: true }],
     similar: (q) =>
-      searchJson<{ items: { id: number; name: string; city: string | null; department: string | null; contacts: string[] }[] }>(`/api/farms?limit=6&q=${encodeURIComponent(q)}`).then((r) =>
-        r.items.map((f) => ({ id: f.id, label: f.name, detail: join(f.city, f.department && `(${f.department})`, f.contacts.length ? `· ${f.contacts.join(", ")}` : null), href: `/fermes/${f.id}` })),
+      searchJson<{ items: { id: number; name: string; city: string | null; department: string | null; country: string; contacts: string[] }[] }>(`/api/farms?limit=6&q=${encodeURIComponent(q)}`).then((r) =>
+        r.items.map((f) => ({ id: f.id, label: f.name, detail: join(placeLabel(f), f.contacts.length ? `· ${f.contacts.join(", ")}` : null), href: `/fermes/${f.id}` })),
       ),
     // Depuis la fiche d'un conseiller (?source=) : il est enregistré comme source de la fiche
     create: (v, source) => api("/api/farms", "POST", { name: v.name, ...(source ? { source: { id: source.id, lastName: source.lastName } } : {}) }),

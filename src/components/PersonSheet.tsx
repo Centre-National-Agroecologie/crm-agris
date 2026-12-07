@@ -3,6 +3,7 @@
  * thématiques, fermes connues (comme contact ou comme conseiller) avec carte, liens, projets, historique, statut.
  */
 import { precisionWarning } from "@/lib/geo-rules";
+import { countryName, isFrance, placeLabel } from "@/lib/countries";
 import { useState } from "react";
 import type { getPerson } from "@/lib/persons";
 import { formatPhone } from "@/lib/normalize";
@@ -14,13 +15,13 @@ import { HistoryPanel, Icon, StatusPanel, fullName, searchJson } from "./shared"
 type Person = NonNullable<Awaited<ReturnType<typeof getPerson>>>;
 type Named = { id: number; name: string };
 type TagOption = Named & { category: string };
-type FarmOption = { id: number; name: string; city: string | null; department: string | null };
-type Geo = { label: string; postalCode: string; city: string; department: string | null; lat: number; lng: number; precision: string; reliable: boolean; warning?: string };
+type FarmOption = { id: number; name: string; city: string | null; department: string | null; country?: string | null };
+type Geo = { label: string; postalCode: string; city: string; department: string | null; region?: string | null; lat: number; lng: number; precision: string; reliable: boolean; warning?: string };
 
 const CATEGORY_LABELS: Record<string, string> = { atelier: "atelier", culture: "culture", levier: "levier", elevage: "élevage", sol: "sol", label: "label" };
 
 const searchFarms = (q: string) => searchJson<{ items: FarmOption[] }>(`/api/farms?q=${encodeURIComponent(q)}&limit=15`).then((r) => r.items);
-const farmLabel = (f: FarmOption) => f.name + (f.city ? ` — ${f.city}` : "") + (f.department ? ` (${f.department})` : "");
+const farmLabel = (f: FarmOption) => f.name + (placeLabel(f) ? ` — ${placeLabel(f)}` : "");
 
 export default function PersonSheet({ initial }: { initial: Person }) {
   const [person, setPerson] = useState(initial);
@@ -81,9 +82,9 @@ export default function PersonSheet({ initial }: { initial: Person }) {
               <input type="checkbox" checked={person.isFarmer} onChange={(e) => patch({ isFarmer: e.target.checked })} /> Agriculteur
             </label>
           </div>
-          {(person.city || person.department) && (
+          {placeLabel(person) && (
             <span>
-              <Icon name="pin" /> {[person.city, person.department && `(${person.department})`].filter(Boolean).join(" ")}
+              <Icon name="pin" /> {placeLabel(person)}
             </span>
           )}
         </div>
@@ -116,6 +117,16 @@ export default function PersonSheet({ initial }: { initial: Person }) {
               <span className="muted">Localisation : </span>
               {[person.postalCode, person.city].filter(Boolean).join(" ") || <span className="muted">inconnue</span>}
               {person.department && <span className="muted"> ({person.department})</span>}
+              {" · "}
+              <span className="muted">Pays : </span>
+              <Editable value={countryName(person.country)} placeholder="France" onSave={field("country")} />
+              {!isFrance(person.country) && (
+                <>
+                  {" · "}
+                  <span className="muted">Région : </span>
+                  <Editable value={person.region} placeholder="—" onSave={field("region")} />
+                </>
+              )}
             </p>
             {precisionWarning(person.geoPrecision) && (
               <p className="muted geo-warning">
@@ -125,10 +136,11 @@ export default function PersonSheet({ initial }: { initial: Person }) {
             <Autocomplete<Geo>
               placeholder="Changer la commune (recherche)…"
               minChars={3}
-              search={(q) => searchJson(`/api/geocode?q=${encodeURIComponent(q)}`)}
+              search={(q) => searchJson(`/api/geocode?q=${encodeURIComponent(q)}&country=${person.country}`)}
               label={(g) => `${g.label} — ${g.precision}${g.reliable ? "" : " ⚠ douteux"}`}
               onPick={(g) =>
                 patch({
+                  ...(isFrance(person.country) ? {} : { region: g.region ?? "" }),
                   postalCode: g.postalCode,
                   city: g.city,
                   // Résultat douteux : le serveur recalcule un point (commune, département) à partir de la localisation

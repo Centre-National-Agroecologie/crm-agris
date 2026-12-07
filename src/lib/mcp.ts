@@ -13,6 +13,7 @@ import { apiTokens, tagCategories, users, type User } from "@/db/schema";
 import { sha256 } from "./auth";
 import { createFarm, farmCreateSchema, farmUpdateSchema, getFarm, searchFarms, suggestTags, updateFarm } from "./farms";
 import { geocode } from "./geocode";
+import { normalizeCountry } from "./countries";
 import { recordEvent } from "./history";
 import { historyKinds, historySubjectTypes } from "@/db/schema";
 import { createPerson, getPerson, linkPersonToFarm, personCreateSchema, personUpdateSchema, searchPersons, unlinkPersonFromFarm, updatePerson } from "./persons";
@@ -42,18 +43,23 @@ Règles :
   cherche des fermes ayant un matériel très précis pour le documenter. update_farm remplace tout le texte : relire la
   fiche (get_farm) et ajouter les nouvelles lignes à l'existant. Pour trouver un matériel : search_farms avec q.
 - Toujours remplir sourceNote (d'où vient l'information : fichier, mail, réunion, personne) et occurredAt si la date est connue.
+- Le CRM n'est pas limité à la France : ferme, personne ou structure peuvent être dans n'importe quel pays.
+  country = code ISO (FR par défaut : le préciser pour toute fiche hors de France, ex. BE, CH, MA, SN, CA).
+  department ne s'emploie qu'en France ; ailleurs, region = région, province ou État en texte libre (« Wallonie »,
+  « Province de Luxembourg », « Québec »). Téléphones étrangers : de préférence au format international (+32 …).
 - Localisation : toute fiche doit avoir un point, même approximatif, pour la recherche par la carte. Si lat/lng ne
   sont pas fournis, le serveur les calcule à partir de ce qui est connu (adresse, commune, code postal, sinon chef-lieu
-  du département) et enregistre la précision (geoPrecision), affichée sur la fiche. Renseigner donc au moins
-  city/postalCode/department, même sans adresse exacte. Pour une adresse précise, geocode_address puis passer
-  lat/lng ET geoPrecision (= precision du résultat) ; si reliable est false, ne pas passer le point (le serveur
-  se rabat sur la commune ou le département). Un point approximatif ne justifie pas un reviewNote.
+  du département ; hors de France : commune, puis région, puis pays) et enregistre la précision (geoPrecision),
+  affichée sur la fiche. Renseigner donc au moins city/postalCode/department (ou city/region/country), même sans
+  adresse exacte. Pour une adresse précise, geocode_address (avec country hors de France) puis passer lat/lng ET
+  geoPrecision (= precision du résultat) ; si reliable est false, ne pas passer le point (le serveur se rabat sur la
+  commune ou le département). Un point approximatif ne justifie pas un reviewNote.
 - Ne jamais inventer de données (téléphone, email, nom de ferme) : laisser vide ce qui est inconnu.
 - Toute information supposée, déduite ou approximative (nom de ferme provisoire, nom déduit d'un email, lien supposé, orthographe incertaine) va dans reviewNote, qui marque la fiche « à vérifier ».
   La description reste réservée à la présentation (de la ferme, de la personne, du projet, de la structure).
 - Coordonnées propres à la ferme (email ou téléphone du GAEC/de l'EARL) : champs email/phone de la ferme ; celles d'une
   personne : sur le contact. Plusieurs associés peuvent partager un email : ne le mettre que sur la ferme dans ce cas.
-- Pour les conseillers, renseigner la localisation (city, department, lat/lng) et les thématiques (tags) dans create_person.
+- Pour les conseillers, renseigner la localisation (city, department ou region/country, lat/lng) et les thématiques (tags) dans create_person.
   Un agriculteur sans adresse propre est placé automatiquement au point de sa ferme (geoPrecision « ferme ») : inutile de recopier l'adresse de la ferme sur la personne.
 - Pour importer plusieurs fermes (fichier, liste), utiliser import_farms : d'abord en dryRun (défaut) pour présenter
   le plan et les doublons possibles à l'utilisateur, puis avec dryRun: false après validation.
@@ -97,7 +103,8 @@ export function buildMcpServer(user: User) {
       inputSchema: {
         q: z.string().optional(),
         tagIds: z.array(z.number().int()).optional().describe("La ferme doit avoir tous ces tags (voir list_tags)"),
-        departments: z.array(z.string()).optional().describe('Codes département, ex. ["35", "2A"]'),
+        departments: z.array(z.string()).optional().describe('Codes département (France), ex. ["35", "2A"]'),
+        countries: z.array(z.string()).optional().describe('Pays (codes ISO), ex. ["BE", "CH"]'),
         bbox: z.array(z.number()).length(4).optional().describe("Zone géographique [sud, ouest, nord, est] en degrés décimaux (lat/lng)"),
         missing: z.array(z.enum(["address", "gps", "phone", "email", "contact", "description"])).optional().describe("Fermes auxquelles il manque ces infos"),
         missingAny: z.boolean().optional().describe("Avec missing : il manque au moins une des infos (par défaut : toutes)"),
@@ -131,11 +138,11 @@ export function buildMcpServer(user: User) {
     "geocode_address",
     {
       description:
-        "Géocode une adresse française. Chaque résultat donne l'adresse normalisée, le code postal, la commune, lat/lng, la précision (adresse, rue, lieu-dit, commune) et reliable/warning : un résultat non fiable ne doit pas être utilisé tel quel.",
-      inputSchema: { query: z.string() },
+        "Géocode une adresse (France par défaut ; country pour un autre pays : base OpenStreetMap). Chaque résultat donne l'adresse normalisée, le code postal, la commune, la région (hors de France), lat/lng, la précision (adresse, rue, lieu-dit, commune, region, pays) et reliable/warning : un résultat non fiable ne doit pas être utilisé tel quel.",
+      inputSchema: { query: z.string(), country: z.string().optional().describe("Code pays ISO (BE, CH…) ; France par défaut") },
       annotations: { readOnlyHint: true },
     },
-    async ({ query }) => json(await geocode(query)),
+    async ({ query, country }) => json(await geocode(query, 5, { country: normalizeCountry(country) ?? undefined })),
   );
 
   server.registerTool(
@@ -295,6 +302,7 @@ export function buildMcpServer(user: User) {
         tagIds: z.array(z.number().int()).optional(),
         structureIds: z.array(z.number().int()).optional(),
         departments: z.array(z.string()).optional(),
+        countries: z.array(z.string()).optional().describe('Pays (codes ISO), ex. ["BE"]'),
         farmTagIds: z.array(z.number().int()).optional(),
         bbox: z.array(z.number()).length(4).optional().describe("Zone géographique [sud, ouest, nord, est] en degrés décimaux (lat/lng)"),
         toReview: z.boolean().optional(),

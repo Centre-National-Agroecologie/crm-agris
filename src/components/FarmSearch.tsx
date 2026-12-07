@@ -2,6 +2,7 @@
  * Recherche des fermes : facettes à gauche, liste (scroll infini) et carte permanente de TOUS les résultats.
  * Les filtres sont repris dans l'URL (lien partageable, retour arrière, ex. /fermes?projectIds=3).
  */
+import { countryName, placeLabel } from "@/lib/countries";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { formatBBox, parseBBox, type BBox } from "@/lib/bbox";
 import { FacetList } from "./Facets";
@@ -14,6 +15,8 @@ type FarmItem = {
   name: string;
   city: string | null;
   department: string | null;
+  country: string;
+  region: string | null;
   description: string | null;
   geoPrecision: GeoPrecision | null;
   status: string;
@@ -25,8 +28,8 @@ type FarmItem = {
 };
 type Point = { id: number; name: string; lat: number; lng: number; status: string };
 type Facet = { id: number; name: string; count: number };
-type Facets = { tags: Record<string, Facet[]>; departments: { department: string | null; count: number }[]; projects: Facet[] };
-type Filters = { q: string; tagIds: number[]; departments: string[]; projectIds: number[]; bbox: BBox | null };
+type Facets = { tags: Record<string, Facet[]>; departments: { department: string | null; count: number }[]; countries: { country: string; count: number }[]; projects: Facet[] };
+type Filters = { q: string; tagIds: number[]; departments: string[]; countries: string[]; projectIds: number[]; bbox: BBox | null };
 
 const CATEGORY_LABELS: Record<string, string> = {
   atelier: "Ateliers",
@@ -44,7 +47,7 @@ const MAX_TAGS = 8;
 /** Carte de résultat : toute la carte mène à la fiche ; un clic sur un tag l'ajoute aux filtres */
 function FarmCard({ farm: f, onTag, onHover, activeTagIds }: { farm: FarmItem; onTag: (id: number) => void; onHover: (id: number | null) => void; activeTagIds: number[] }) {
   const tags = [...f.tags].sort((a, b) => TAG_ORDER.indexOf(a.category) - TAG_ORDER.indexOf(b.category));
-  const place = [f.city, f.department && `(${f.department})`].filter(Boolean).join(" ");
+  const place = placeLabel(f);
   return (
     <article className={`result-card${f.status !== "active" ? " inactive" : ""}`} onMouseEnter={() => onHover(f.id)} onMouseLeave={() => onHover(null)}>
       <header>
@@ -102,6 +105,7 @@ function toQuery(f: Filters, offset = 0) {
   if (f.q) p.set("q", f.q);
   f.tagIds.forEach((t) => p.append("tagIds", String(t)));
   f.departments.forEach((d) => p.append("departments", d));
+  f.countries.forEach((c) => p.append("countries", c));
   f.projectIds.forEach((id) => p.append("projectIds", String(id)));
   if (f.bbox) p.set("bbox", formatBBox(f.bbox));
   if (offset) p.set("offset", String(offset));
@@ -111,7 +115,7 @@ function toQuery(f: Filters, offset = 0) {
 /** Filtres initiaux à partir des paramètres d'URL (lus côté serveur par la page, pour un rendu identique à l'hydratation) */
 export function filtersFromParams(p: URLSearchParams): Filters {
   const ints = (k: string) => p.getAll(k).map(Number).filter(Number.isInteger);
-  return { q: p.get("q") ?? "", tagIds: ints("tagIds"), departments: p.getAll("departments"), projectIds: ints("projectIds"), bbox: parseBBox(p.get("bbox") ?? "") };
+  return { q: p.get("q") ?? "", tagIds: ints("tagIds"), departments: p.getAll("departments"), countries: p.getAll("countries"), projectIds: ints("projectIds"), bbox: parseBBox(p.get("bbox") ?? "") };
 }
 
 export default function FarmSearch({ initial }: { initial: Filters }) {
@@ -161,7 +165,7 @@ export default function FarmSearch({ initial }: { initial: Filters }) {
     return () => obs.disconnect();
   }, [nextOffset, loading, loadPage]);
 
-  const toggle = <K extends "tagIds" | "departments" | "projectIds">(key: K, value: Filters[K][number]) =>
+  const toggle = <K extends "tagIds" | "departments" | "countries" | "projectIds">(key: K, value: Filters[K][number]) =>
     setFilters((f) => {
       const list = f[key] as (typeof value)[];
       return { ...f, [key]: list.includes(value) ? list.filter((v) => v !== value) : [...list, value] };
@@ -177,6 +181,7 @@ export default function FarmSearch({ initial }: { initial: Filters }) {
     ...filters.tagIds.map((id) => ({ key: `t${id}`, label: tagLabels.get(id, `Critère n° ${id}`), onRemove: () => toggle("tagIds", id) })),
     ...filters.projectIds.map((id) => ({ key: `p${id}`, label: `Projet ${projectLabels.get(id, `n° ${id}`)}`, onRemove: () => toggle("projectIds", id) })),
     ...filters.departments.map((d) => ({ key: `d${d}`, label: `Département ${d}`, onRemove: () => toggle("departments", d) })),
+    ...filters.countries.map((c) => ({ key: `c${c}`, label: countryName(c), onRemove: () => toggle("countries", c) })),
     ...(filters.bbox ? [{ key: "bbox", label: "Zone de la carte", onRemove: () => setFilters((f) => ({ ...f, bbox: null })) }] : []),
   ];
 
@@ -201,11 +206,21 @@ export default function FarmSearch({ initial }: { initial: Filters }) {
               onToggle={(d) => toggle("departments", d)}
             />
           )}
+          {/* Pays : seulement quand la base n'est pas que française (ou qu'un pays est déjà choisi) */}
+          {facets && (facets.countries.length > 1 || filters.countries.length > 0) && (
+            <FacetList
+              title="Pays"
+              max={12}
+              values={facets.countries.map((c) => ({ key: c.country, label: countryName(c.country), count: c.count }))}
+              selected={filters.countries}
+              onToggle={(c) => toggle("countries", c)}
+            />
+          )}
         </aside>
 
         <section>
           <SearchBox value={filters.q} onChange={(q) => setFilters({ ...filters, q })} placeholder="Rechercher une ferme, un agriculteur, une commune…" count={`${total} ferme${total > 1 ? "s" : ""}`} />
-          <ActiveFilters filters={active} onClear={() => setFilters((f) => ({ ...f, tagIds: [], projectIds: [], departments: [], bbox: null }))} />
+          <ActiveFilters filters={active} onClear={() => setFilters((f) => ({ ...f, tagIds: [], projectIds: [], departments: [], countries: [], bbox: null }))} />
           <div className="result-grid">
             {items.map((f) => (
               <FarmCard key={f.id} farm={f} activeTagIds={filters.tagIds} onTag={(id) => toggle("tagIds", id)} onHover={setHovered} />

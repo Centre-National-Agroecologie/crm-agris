@@ -1,4 +1,5 @@
 import type { APIRoute } from "astro";
+import { countryName } from "@/lib/countries";
 import { STRUCTURE_TYPE_LABELS, searchStructures } from "@/lib/structures";
 import { xlsxResponse } from "@/lib/xlsx";
 
@@ -15,6 +16,8 @@ export const GET: APIRoute = async ({ url }) => {
     { header: "Type", width: 25, value: (s) => STRUCTURE_TYPE_LABELS[s.type] ?? s.type },
     { header: "Commune", width: 25, value: (s) => s.city },
     { header: "Département", width: 12, value: (s) => s.department },
+    { header: "Région", width: 18, value: (s) => s.region },
+    { header: "Pays", width: 14, value: (s) => countryName(s.country) },
     { header: "Site web", width: 35, value: (s) => s.website },
     { header: "Personnes", width: 12, value: (s) => s.personCount },
     { header: "Fermes", width: 12, value: (s) => s.farmCount },

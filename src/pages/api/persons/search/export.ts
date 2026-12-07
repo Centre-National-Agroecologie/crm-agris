@@ -1,4 +1,5 @@
 import type { APIRoute } from "astro";
+import { countryName } from "@/lib/countries";
 import { searchPersons } from "@/lib/person-search";
 import { searchParamsToObject } from "@/lib/http";
 import { formatPhone } from "@/lib/normalize";
@@ -20,6 +21,8 @@ export const GET: APIRoute = async ({ url }) => {
     { header: "Thématiques", width: 40, value: (a) => a.tags.map((t) => t.name).join(", ") },
     { header: "Commune", value: (a) => a.city },
     { header: "Département", width: 12, value: (a) => a.department },
+    { header: "Région", width: 18, value: (a) => a.region },
+    { header: "Pays", width: 14, value: (a) => countryName(a.country) },
     { header: "Fermes suivies", width: 14, value: (a) => a.farmCount },
     { header: "Contact de fermes", width: 16, value: (a) => a.contactFarmCount },
     { header: "Dernière interaction", width: 20, value: (a) => a.lastInteraction?.slice(0, 10) },

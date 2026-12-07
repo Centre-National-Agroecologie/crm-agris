@@ -8,6 +8,7 @@ import { db, type Executor } from "@/db";
 import { farmStructures, personStructures, structures, structureTypes } from "@/db/schema";
 import { diff, listEvents, recordEvent, type Subject } from "./history";
 import { emptyToNull } from "./normalize";
+import { countryField } from "./country-field";
 
 type Ctx = { authorId: number | null; origin?: string };
 
@@ -46,6 +47,8 @@ export async function searchStructures(q = "", limit = 20, type?: (typeof struct
       type: structures.type,
       city: structures.city,
       department: structures.department,
+      country: structures.country,
+      region: structures.region,
       website: structures.website,
       personCount,
       farmCount,
@@ -72,8 +75,12 @@ export const structureCreateSchema = z.object({
   description: z.string().optional(),
   website: z.string().optional(),
   city: z.string().optional(),
-  /** Code département ; chaîne vide pour l'effacer */
+  /** Code département (France) ; chaîne vide pour l'effacer */
   department: z.union([z.literal(""), z.string().regex(/^(\d{2}|2A|2B|97\d)$/, "Département invalide (ex. 35, 2A, 974)")]).optional(),
+  /** Pays (code ISO ou nom), France par défaut */
+  country: countryField.optional(),
+  /** Hors de France : région, province ou État */
+  region: z.string().optional(),
 });
 
 export async function createStructure(input: z.input<typeof structureCreateSchema>, ctx: Ctx & { note?: string }) {
@@ -99,7 +106,10 @@ export async function updateStructure(id: number, input: z.input<typeof structur
   return db.transaction(async (tx) => {
     const [before] = await tx.select().from(structures).where(eq(structures.id, id));
     if (!before) throw new Error(`Structure #${id} introuvable`);
-    const values = emptyToNull(fields);
+    const values: Record<string, unknown> = emptyToNull(fields);
+    // Le département ne vaut qu'en France, la région qu'ailleurs
+    if (fields.country && fields.country !== "FR") values.department = null;
+    if (fields.country === "FR") values.region = null;
     const changes = diff(before, values);
     if (Object.keys(changes).length) await tx.update(structures).set(values).where(eq(structures.id, id));
     for (const personId of addPersonIds) {

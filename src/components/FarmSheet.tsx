@@ -3,6 +3,7 @@
  * chaque modification est tracée dans l'historique, puis la fiche est rechargée.
  */
 import { precisionWarning } from "@/lib/geo-rules";
+import { countryName, isFrance, placeLabel } from "@/lib/countries";
 import { useState } from "react";
 import type { getFarm } from "@/lib/farms";
 import { formatPhone } from "@/lib/normalize";
@@ -14,7 +15,7 @@ import { AddPerson, HistoryPanel, Icon, StatusPanel, fullName, searchJson } from
 type Farm = NonNullable<Awaited<ReturnType<typeof getFarm>>>;
 type FarmPatch = Record<string, unknown> & { note?: string };
 type Named = { id: number; name: string };
-type Geo = { label: string; address: string; postalCode: string; city: string; inseeCode: string; department: string | null; lat: number; lng: number; precision: string; reliable: boolean; warning?: string };
+type Geo = { label: string; address: string; postalCode: string; city: string; inseeCode: string; department: string | null; region?: string | null; lat: number; lng: number; precision: string; reliable: boolean; warning?: string };
 
 const TAG_CATEGORIES = [
   ["atelier", "Ateliers (OTEX)"],
@@ -68,9 +69,9 @@ export default function FarmSheet({ initial }: { initial: Farm }) {
           <Editable value={farm.name} onSave={field("name")} />
         </h1>
         <div className="sheet-meta">
-          {(farm.city || farm.department) && (
+          {placeLabel(farm) && (
             <span>
-              <Icon name="pin" /> {[farm.city, farm.department && `(${farm.department})`].filter(Boolean).join(" ")}
+              <Icon name="pin" /> {placeLabel(farm)}
             </span>
           )}
           {farm.sizeHa != null && <span>{farm.sizeHa} ha</span>}
@@ -178,6 +179,18 @@ export default function FarmSheet({ initial }: { initial: Farm }) {
               {[farm.address, farm.postalCode, farm.city].filter(Boolean).join(" ") || <span className="muted">inconnue</span>}
               {farm.department && <span className="muted"> ({farm.department})</span>}
             </p>
+            <div className="grid">
+              <div>
+                <label>Pays</label>
+                <Editable boxed value={countryName(farm.country)} placeholder="France" onSave={field("country")} />
+              </div>
+              {!isFrance(farm.country) && (
+                <div>
+                  <label>Région, province ou État</label>
+                  <Editable boxed value={farm.region} placeholder="—" onSave={field("region")} />
+                </div>
+              )}
+            </div>
             {precisionWarning(farm.geoPrecision) && (
               <p className="muted geo-warning">
                 {precisionWarning(farm.geoPrecision)}. Suffisant pour la recherche par la carte ; adresse à préciser lors d'un contact.
@@ -186,11 +199,12 @@ export default function FarmSheet({ initial }: { initial: Farm }) {
             <Autocomplete<Geo>
               placeholder="Changer l'adresse (recherche)…"
               minChars={5}
-              search={(q) => searchJson(`/api/geocode?q=${encodeURIComponent(q)}`)}
+              search={(q) => searchJson(`/api/geocode?q=${encodeURIComponent(q)}&country=${farm.country}`)}
               label={(g) => `${g.label} — ${g.precision}${g.reliable ? "" : " ⚠ douteux"}`}
               onPick={(g) =>
                 patch({
-                  address: g.precision === "commune" ? "" : g.address,
+                  ...(isFrance(farm.country) ? {} : { region: g.region ?? "" }),
+                  address: ["commune", "region", "pays"].includes(g.precision) ? "" : g.address,
                   postalCode: g.postalCode,
                   city: g.city,
                   inseeCode: g.inseeCode,

@@ -31,6 +31,7 @@ export async function loadFarmFingerprints(): Promise<FarmFingerprint[]> {
       lat: farms.lat,
       lng: farms.lng,
       department: farms.department,
+      country: farms.country,
       geoPrecision: farms.geoPrecision,
       farmPhone: farms.phone,
       farmEmail: farms.email,
@@ -52,6 +53,7 @@ export async function loadFarmFingerprints(): Promise<FarmFingerprint[]> {
       lat: r.lat,
       lng: r.lng,
       department: r.department,
+      country: r.country,
       approxPoint: isApproxPrecision(r.geoPrecision),
       phones: [],
       emails: [],
@@ -133,7 +135,7 @@ export async function dismissDuplicate(idA: number, idB: number, ctx: Ctx) {
   });
 }
 
-export const MERGEABLE_FIELDS = ["name", "description", "address", "postalCode", "city", "department", "inseeCode", "lat", "lng", "sizeHa", "uth", "particularities", "equipment", "email", "phone", "reviewNote", "sourcePersonId", "status", "statusReason"] as const satisfies readonly (keyof Farm)[];
+export const MERGEABLE_FIELDS = ["name", "description", "address", "postalCode", "city", "department", "country", "region", "inseeCode", "lat", "lng", "sizeHa", "uth", "particularities", "equipment", "email", "phone", "reviewNote", "sourcePersonId", "status", "statusReason"] as const satisfies readonly (keyof Farm)[];
 export type MergeChoices = Partial<Record<(typeof MERGEABLE_FIELDS)[number], "keep" | "other">>;
 
 /**

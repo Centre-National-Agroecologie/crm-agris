@@ -18,6 +18,8 @@ export type FarmFingerprint = {
   lng: number | null;
   /** Département (code), s'il est connu */
   department?: string | null;
+  /** Pays (code ISO) ; absent = France */
+  country?: string | null;
   /** Point approximatif (centre de la commune, chef-lieu…) : ne sert pas à la comparaison GPS */
   approxPoint?: boolean;
   phones: string[];
@@ -33,11 +35,12 @@ export const GPS_THRESHOLD_M = 150;
 export const NAME_MAX_DISTANCE_M = 30_000;
 
 /** Précisions de localisation trop grossières pour comparer deux points */
-export const APPROX_PRECISIONS = ["commune", "departement", "ferme"] as const;
+export const APPROX_PRECISIONS = ["commune", "departement", "region", "pays", "ferme"] as const;
 export const isApproxPrecision = (p: string | null | undefined) => (APPROX_PRECISIONS as readonly (string | null | undefined)[]).includes(p);
 
-/** La localisation contredit-elle un rapprochement par le nom ? (départements différents ou points précis éloignés) */
+/** La localisation contredit-elle un rapprochement par le nom ? (pays ou départements différents, points précis éloignés) */
 export function locationsDiffer(a: FarmFingerprint, b: FarmFingerprint): boolean {
+  if ((a.country ?? "FR") !== (b.country ?? "FR")) return true;
   if (a.department && b.department && a.department !== b.department) return true;
   if (a.lat != null && a.lng != null && b.lat != null && b.lng != null && !a.approxPoint && !b.approxPoint) {
     return distanceMeters({ lat: a.lat, lng: a.lng }, { lat: b.lat, lng: b.lng }) > NAME_MAX_DISTANCE_M;

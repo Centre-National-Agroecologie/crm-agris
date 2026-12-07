@@ -9,10 +9,11 @@
 
 /**
  * Précision d'un point calculé ; null en base = point saisi ou choisi explicitement.
+ * « region », « pays » : hors de France, seule la région (province, État) ou le pays est connu.
  * « ferme » : personne sans localisation propre, placée au point de la ferme dont elle est contact (déduit, recalculé
  * quand la ferme bouge ou que le lien change).
  */
-export const geoPrecisions = ["adresse", "rue", "lieu-dit", "commune", "departement", "ferme"] as const;
+export const geoPrecisions = ["adresse", "rue", "lieu-dit", "commune", "departement", "region", "pays", "ferme"] as const;
 export type GeoPrecision = (typeof geoPrecisions)[number];
 
 /** Libellé affiché sur la fiche quand le point est approximatif (null : point précis) */
@@ -26,6 +27,10 @@ export function precisionWarning(p: GeoPrecision | null | undefined): string | n
       return "Localisation approximative : point au centre de la commune";
     case "departement":
       return "Localisation très approximative : point au chef-lieu du département";
+    case "region":
+      return "Localisation très approximative : point au centre de la région";
+    case "pays":
+      return "Localisation très approximative : point au centre du pays";
     case "ferme":
       return "Pas d'adresse propre : point placé sur sa ferme";
     default:
@@ -38,10 +43,19 @@ export function precisionWarning(p: GeoPrecision | null | undefined): string | n
  * le chef-lieu de son département) ou si son point vient déjà de sa ferme. Une adresse ou une commune propre l'emporte.
  */
 export function inheritsFarmLocation(p: { lat: number | null; geoPrecision: GeoPrecision | null }): boolean {
-  return p.lat == null || p.geoPrecision === "ferme" || p.geoPrecision === "departement";
+  return p.lat == null || p.geoPrecision === "ferme" || p.geoPrecision === "departement" || p.geoPrecision === "region" || p.geoPrecision === "pays";
 }
 
-export type LocationFields = { address?: string | null; postalCode?: string | null; city?: string | null; department?: string | null };
+export type LocationFields = {
+  address?: string | null;
+  postalCode?: string | null;
+  city?: string | null;
+  department?: string | null;
+  /** Code pays ISO ; absent = France */
+  country?: string | null;
+  /** Hors de France : région, province ou État */
+  region?: string | null;
+};
 export type LocationQuery = { q: string; municipalityOnly: boolean };
 
 const clean = (s: string | null | undefined) => (s ?? "").replace(/\s+/g, " ").trim();

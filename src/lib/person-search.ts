@@ -25,6 +25,8 @@ export const personSearchSchema = z.object({
   structureIds: z.array(z.coerce.number().int()).default([]),
   /** Département de la personne OU d'une de ses fermes (suivie ou dont elle est contact) */
   departments: z.array(z.string()).default([]),
+  /** Pays (codes ISO) de la personne */
+  countries: z.array(z.string()).default([]),
   /** Suit (ou est contact d')au moins une ferme ayant tous ces tags (ateliers, cultures, leviers…) */
   farmTagIds: z.array(z.coerce.number().int()).default([]),
   /** Personne localisée dans cette zone de la carte (sud,ouest,nord,est) */
@@ -94,6 +96,7 @@ function buildWhere(f: Filters, { ignoreRoles = false } = {}): SQL | undefined {
     const farmsIn = db.select({ id: farms.id }).from(farms).where(inArray(farms.department, f.departments));
     conds.push(or(inArray(persons.department, f.departments), linkedFarmPersons(farmsIn)));
   }
+  if (f.countries.length) conds.push(inArray(persons.country, f.countries));
   if (f.bbox) conds.push(sql`${persons.lat} between ${f.bbox.south} and ${f.bbox.north} and ${persons.lng} between ${f.bbox.west} and ${f.bbox.east}`);
   if (f.farmTagIds.length) {
     // La personne suit (ou est contact d')au moins UNE ferme qui a TOUS les tags demandés
@@ -131,6 +134,8 @@ export async function searchPersons(input: PersonSearch) {
       email: persons.email,
       city: persons.city,
       department: persons.department,
+      country: persons.country,
+      region: persons.region,
       lat: persons.lat,
       lng: persons.lng,
       geoPrecision: persons.geoPrecision,
@@ -209,7 +214,7 @@ export async function personFacets(input: PersonSearch) {
   const matching = db.select({ id: persons.id }).from(persons).where(buildWhere(f));
   // Rôles comptés sans le filtre de rôle (pour voir ce qu'on obtiendrait en cochant l'autre)
   const otherCriteria = buildWhere(f, { ignoreRoles: true });
-  const [tagCounts, structureCounts, deptCounts, [roleCounts]] = await Promise.all([
+  const [tagCounts, structureCounts, deptCounts, countryCounts, [roleCounts]] = await Promise.all([
     db
       .select({ id: tags.id, name: tags.name, category: tags.category, count: sql<number>`count(*)` })
       .from(personTags)
@@ -231,11 +236,17 @@ export async function personFacets(input: PersonSearch) {
       .groupBy(persons.department)
       .orderBy(asc(persons.department)),
     db
+      .select({ country: persons.country, count: sql<number>`count(*)` })
+      .from(persons)
+      .where(inArray(persons.id, matching))
+      .groupBy(persons.country)
+      .orderBy(sql`count(*) desc`),
+    db
       .select({ advisor: sql<number>`coalesce(sum(${persons.isAdvisor}), 0)`, farmer: sql<number>`coalesce(sum(${persons.isFarmer}), 0)` })
       .from(persons)
       .where(otherCriteria),
   ]);
   const roles = personRoles.map((key) => ({ key, label: ROLE_LABELS[key], count: Number(roleCounts?.[key] ?? 0) }));
   const n = <T extends { count: number }>(l: T[]) => l.map((x) => ({ ...x, count: Number(x.count) }));
-  return { roles, tags: n(tagCounts), structures: n(structureCounts), departments: n(deptCounts) };
+  return { roles, tags: n(tagCounts), structures: n(structureCounts), departments: n(deptCounts), countries: n(countryCounts) };
 }
