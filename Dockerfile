@@ -17,6 +17,10 @@ COPY package.json bun.lock ./
 RUN bun install --frozen-lockfile --production
 COPY --from=build /app/dist ./dist
 COPY drizzle ./drizzle
+# Scripts de maintenance (geo:missing, links:videos, auth:login-link…) : ils importent la logique de src/
+# (alias @/ résolu par Bun via tsconfig.json)
+COPY tsconfig.json ./
+COPY src ./src
 COPY scripts ./scripts
 USER bun
 EXPOSE 4321
