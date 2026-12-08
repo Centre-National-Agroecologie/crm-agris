@@ -1,10 +1,11 @@
-/** Projets sur lesquels on a travaillé avec des fermes et des personnes. */
+/** Projets sur lesquels on a travaillé avec des fermes et des personnes, avec leurs liens (wiki, Google Drive…). */
 import { and, asc, desc, eq, inArray, like, or, sql } from "drizzle-orm";
 import { z } from "zod";
 import { db, type Executor } from "@/db";
-import { projectFarms, projectPersons, projects } from "@/db/schema";
+import { projectFarms, projectLinks, projectPersons, projects } from "@/db/schema";
 import { diff, listEvents, recordEvent, type Subject } from "./history";
 import { emptyToNull } from "./normalize";
+import { recordLinkPublications, refreshMissingPreviews, withoutRedundantVideos, withPreviews } from "./link-preview";
 
 type Ctx = { authorId: number | null; origin?: string; note?: string };
 
@@ -37,10 +38,13 @@ export async function searchProjects(q = "", limit = 50) {
 export async function getProject(id: number) {
   const project = await db.query.projects.findFirst({
     where: eq(projects.id, id),
-    with: { farms: { with: { farm: true } }, persons: { with: { person: true } } },
+    with: { farms: { with: { farm: true } }, persons: { with: { person: true } }, links: { orderBy: asc(projectLinks.id) } },
   });
   if (!project) return null;
-  return { ...project, farms: project.farms.filter((f) => !f.farm.mergedIntoId), history: await listEvents({ type: "project", id }) };
+  // Aperçus des liens : calculés une fois puis gardés en base ; on complète ceux qui manquent
+  const refreshed = await refreshMissingPreviews(project.links, "project");
+  const links = refreshed.length ? await db.select().from(projectLinks).where(eq(projectLinks.projectId, id)).orderBy(asc(projectLinks.id)) : project.links;
+  return { ...project, links, farms: project.farms.filter((f) => !f.farm.mergedIntoId), history: await listEvents({ type: "project", id }) };
 }
 
 const isoDay = z.union([z.literal(""), z.iso.date()]);
@@ -72,11 +76,18 @@ export const projectUpdateSchema = projectCreateSchema.partial().extend({
   removeFarmIds: z.array(z.number().int()).optional(),
   addPersonIds: z.array(z.number().int()).optional(),
   removePersonIds: z.array(z.number().int()).optional(),
+  /** Liens : l'URL suffit (titre et illustration lus sur la page) ; label conseillé pour un lien Google Drive (page privée) */
+  addLinks: z.array(z.object({ url: z.url(), label: z.string().optional() })).optional(),
+  removeLinkIds: z.array(z.number().int()).optional(),
 });
 
 /** Modifie un projet et ses participants ; l'événement apparaît aussi dans l'historique des fiches ajoutées/retirées */
 export async function updateProject(id: number, input: z.input<typeof projectUpdateSchema>, ctx: Ctx) {
-  const { addFarmIds = [], removeFarmIds = [], addPersonIds = [], removePersonIds = [], startDate, endDate, ...fields } = projectUpdateSchema.parse(input);
+  const { addFarmIds = [], removeFarmIds = [], addPersonIds = [], removePersonIds = [], addLinks = [], removeLinkIds = [], startDate, endDate, ...fields } = projectUpdateSchema.parse(input);
+  // Aperçu des nouveaux liens (hors transaction : lecture des pages)
+  // Vidéo déjà présentée par une page Triple Performance du projet : seule la page est gardée
+  const { links: newLinks, skipped: skippedLinks, removeIds: redundantVideoIds } = await withoutRedundantVideos("project", id, await withPreviews(addLinks));
+  const linkIdsToRemove = [...removeLinkIds, ...redundantVideoIds];
   return db.transaction(async (tx) => {
     const [before] = await tx.select().from(projects).where(eq(projects.id, id));
     if (!before) throw new Error(`Projet #${id} introuvable`);
@@ -87,18 +98,25 @@ export async function updateProject(id: number, input: z.input<typeof projectUpd
     if (removeFarmIds.length) await tx.delete(projectFarms).where(and(eq(projectFarms.projectId, id), inArray(projectFarms.farmId, removeFarmIds)));
     for (const personId of addPersonIds) await tx.insert(projectPersons).values({ projectId: id, personId }).onDuplicateKeyUpdate({ set: { personId } });
     if (removePersonIds.length) await tx.delete(projectPersons).where(and(eq(projectPersons.projectId, id), inArray(projectPersons.personId, removePersonIds)));
+    if (newLinks.length) await tx.insert(projectLinks).values(newLinks.map((l) => ({ ...l, projectId: id })));
+    await recordLinkPublications({ type: "project", id }, newLinks, ctx, tx);
+    // Liens supprimés : on garde leur URL dans l'historique
+    const removedLinks = linkIdsToRemove.length
+      ? await tx.select({ url: projectLinks.url, title: projectLinks.title }).from(projectLinks).where(and(eq(projectLinks.projectId, id), inArray(projectLinks.id, linkIdsToRemove)))
+      : [];
+    if (removedLinks.length) await tx.delete(projectLinks).where(and(eq(projectLinks.projectId, id), inArray(projectLinks.id, linkIdsToRemove)));
 
     const linked: Subject[] = [
       ...[...addFarmIds, ...removeFarmIds].map((fid) => ({ type: "farm" as const, id: fid })),
       ...[...addPersonIds, ...removePersonIds].map((pid) => ({ type: "person" as const, id: pid })),
     ];
-    if (Object.keys(changes).length || linked.length) {
+    if (Object.keys(changes).length || linked.length || newLinks.length || skippedLinks.length || removedLinks.length) {
       await recordEvent(
         {
           subjects: [{ type: "project", id }, ...linked],
           kind: "updated",
           text: ctx.note ?? null,
-          data: { changes, addedFarmIds: addFarmIds, removedFarmIds: removeFarmIds, addedPersonIds: addPersonIds, removedPersonIds: removePersonIds },
+          data: { changes, addedFarmIds: addFarmIds, removedFarmIds: removeFarmIds, addedPersonIds: addPersonIds, removedPersonIds: removePersonIds, addedLinks: newLinks.map(({ url, title }) => ({ url, title })), removedLinks, ...(skippedLinks.length ? { skippedLinks: skippedLinks.map(({ url, title }) => ({ url, title })) } : {}) },
           authorId: ctx.authorId,
           origin: ctx.origin,
         },

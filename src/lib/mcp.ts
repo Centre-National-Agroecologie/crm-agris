@@ -415,7 +415,7 @@ export function buildMcpServer(user: User) {
 
   server.registerTool(
     "get_project",
-    { description: "Fiche d'un projet : fermes et personnes participantes, historique.", inputSchema: { id: z.number().int() }, annotations: { readOnlyHint: true } },
+    { description: "Fiche d'un projet : liens (page Triple Performance, Google Drive…), fermes et personnes participantes, historique.", inputSchema: { id: z.number().int() }, annotations: { readOnlyHint: true } },
     async ({ id }) => json((await getProject(id)) ?? { error: `Projet #${id} introuvable` }),
   );
 
@@ -441,7 +441,7 @@ export function buildMcpServer(user: User) {
     "update_project",
     {
       description:
-        "Modifie un projet (nom, description, dates AAAA-MM-JJ ; chaîne vide = effacer) et ajoute/retire des fermes et des personnes. Tracé dans l'historique.",
+        "Modifie un projet (nom, description, dates AAAA-MM-JJ ; chaîne vide = effacer), ajoute/retire des fermes, des personnes et des liens. Liens : addLinks [{url}] suffit pour une page publique (titre et illustration lus sur la page) ; pour un dossier ou document Google Drive (page privée), donner aussi label (titre affiché). removeLinkIds : ids lus avec get_project. Tracé dans l'historique.",
       inputSchema: { id: z.number().int(), note: z.string().optional(), ...projectUpdateSchema.shape },
     },
     async ({ id, note, ...fields }) => json(await updateProject(id, fields, { ...ctx, note })),

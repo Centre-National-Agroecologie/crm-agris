@@ -1,7 +1,9 @@
 /** Fiche structure modifiable sur place : informations, membres (personnes), fermes rattachées, carte, historique */
 import { useState } from "react";
 import { countryName, isFrance } from "@/lib/countries";
+import { inheritsFarmLocation, precisionWarning } from "@/lib/geo-rules";
 import type { getStructure } from "@/lib/structures";
+import { formatPhone } from "@/lib/normalize";
 import FarmMap from "./FarmMap";
 import { api, Autocomplete, Editable } from "./inputs";
 import { AddPerson, HistoryPanel, Icon, fullName, searchJson } from "./shared";
@@ -26,6 +28,7 @@ export default function StructureSheet({ initial, typeLabels }: { initial: Struc
   }
   const patch = (body: Record<string, unknown>) => run(() => api(`/api/structures/${structure.id}`, "PATCH", body));
   const field = (name: string) => (v: string) => patch({ [name]: v });
+  const patchPerson = (id: number, body: Record<string, unknown>) => run(() => api(`/api/persons/${id}`, "PATCH", body));
 
   /** Personne existante (id) ou nouvelle : créée d'abord (ou retrouvée si elle existe déjà), puis rattachée */
   const addPerson = (p: Record<string, unknown>) =>
@@ -38,6 +41,10 @@ export default function StructureSheet({ initial, typeLabels }: { initial: Struc
     });
 
   const farms = structure.farms.filter(({ farm }) => !farm.mergedIntoId);
+  // Comme dans la recherche : sans localisation propre, la structure est placée sur sa première personne localisée
+  const located = structure.persons.map(({ person }) => person).filter((p) => p.lat != null && p.lng != null);
+  const relay = inheritsFarmLocation(structure) ? [...located].sort((a, b) => a.id - b.id)[0] : undefined;
+  const point = relay ? { lat: relay.lat, lng: relay.lng } : { lat: structure.lat, lng: structure.lng };
 
   return (
     <div className="farm-sheet">
@@ -80,6 +87,7 @@ export default function StructureSheet({ initial, typeLabels }: { initial: Struc
           )}
         </span>
         </div>
+        {precisionWarning(structure.geoPrecision) && <p className="muted geo-warning">{precisionWarning(structure.geoPrecision)}. Suffisant pour la recherche par la carte.</p>}
         <div className="sheet-description">
           <Editable value={structure.description} multiline placeholder="Ajouter une mini description…" onSave={field("description")} />
         </div>
@@ -94,18 +102,26 @@ export default function StructureSheet({ initial, typeLabels }: { initial: Struc
                 {structure.persons.map(({ person: p }) => (
                   <tr key={p.id}>
                     <td>
-                      <a href={`/personnes/${p.id}`}>{fullName(p)}</a>
-                      {p.isAdvisor && <span className="muted"> · personne relais</span>}
-                      {p.jobTitle && <span className="muted"> · {p.jobTitle}</span>}
-                      {p.status !== "active" && <span className="badge-danger"> · ne plus solliciter</span>}
+                      <Editable value={p.firstName} placeholder="Prénom" onSave={(v) => patchPerson(p.id, { firstName: v })} />{" "}
+                      <strong>
+                        <Editable value={p.lastName} onSave={(v) => patchPerson(p.id, { lastName: v })} />
+                      </strong>
                     </td>
-                    <td>{p.email}</td>
+                    <td>
+                      <Editable value={p.phone} type="tel" placeholder="Téléphone" display={formatPhone(p.phone)} onSave={(v) => patchPerson(p.id, { phone: v })} />
+                    </td>
+                    <td>
+                      <Editable value={p.email} type="email" placeholder="Email" onSave={(v) => patchPerson(p.id, { email: v })} />
+                    </td>
+                    <td className="see-sheet">
+                      <a href={`/personnes/${p.id}`}>Voir la fiche</a>
+                    </td>
                     <td className="actions">
                       <button
                         type="button"
                         className="chip-remove"
                         title="Retirer de la structure"
-                        onClick={() => confirm(`Retirer ${fullName(p)} de la structure ?`) && patch({ removePersonIds: [p.id] })}
+                        onClick={() => confirm(`Retirer ${fullName(p)} de la structure ? (la personne n'est pas supprimée)`) && patch({ removePersonIds: [p.id] })}
                       >
                         ×
                       </button>
@@ -142,7 +158,25 @@ export default function StructureSheet({ initial, typeLabels }: { initial: Struc
           <HistoryPanel subjectType="structure" subjectId={structure.id} history={structure.history} run={run} />
         </div>
         <aside className="sheet-side">
-          {farms.some(({ farm }) => farm.lat != null) && <FarmMap farms={farms.map(({ farm }) => farm)} height={300} />}
+          <section className="card">
+            <h3>Carte</h3>
+            <FarmMap
+              farms={[
+                // Ids distincts par type de fiche (l'id ne sert qu'à distinguer les points) ; la structure en dernier, au-dessus
+                ...farms.map(({ farm }) => farm),
+                ...located.map((p) => ({ id: 1e9 + p.id, name: fullName(p), lat: p.lat, lng: p.lng, href: `/personnes/${p.id}`, color: "var(--cna-ink)" })),
+                ...(point.lat != null ? [{ id: -structure.id, name: structure.name, lat: point.lat, lng: point.lng, href: `/structures/${structure.id}`, color: "var(--cna-yellow)" }] : []),
+              ]}
+              height={300}
+            />
+            <p className="muted">
+              <span style={{ color: "var(--cna-yellow)" }}>●</span> structure
+              {relay && ` (point de ${fullName(relay)})`}
+              {located.length > 0 && <> · <span style={{ color: "var(--cna-ink)" }}>●</span> personnes</>}
+              {farms.length > 0 && <> · <span style={{ color: "var(--cna-green)" }}>●</span> fermes</>}
+              {point.lat == null && " · structure sans localisation"}
+            </p>
+          </section>
         </aside>
       </div>
     </div>

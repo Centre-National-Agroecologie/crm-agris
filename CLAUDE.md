@@ -56,6 +56,8 @@ Les scripts de test ponctuels et les captures vont dans le répertoire temporair
   Personne sans localisation propre (aucun point, ou chef-lieu du département) : point de la ferme dont elle est
   contact, `geoPrecision` = `ferme` (`syncPersonLocations`, `src/lib/person-location.ts`), à rappeler après tout
   changement de lien personne–ferme ou de point d'une ferme.
+  Structures : point propre calculé de la même façon (commune, département, pays) ; sans localisation propre, elles
+  sont affichées (recherche, fiche) au point de la première personne rattachée localisée, calculé à la lecture.
 - **International** : le CRM n'est pas limité à la France (fermes, personnes, structures). `country` = code ISO
   (FR par défaut), `department` seulement en France (`departmentFor`), `region` (province, État) ailleurs. Règles pures
   dans `src/lib/countries.ts` (noms, `placeLabel` pour afficher un lieu, indicatifs téléphoniques). Géocodage : IGN en

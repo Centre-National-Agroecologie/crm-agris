@@ -9,7 +9,7 @@ import { countryField, departmentFor, farmCreateSchema, findSamePerson, isoDate,
 import { DEFAULT_COUNTRY, isFrance } from "./countries";
 import { completeLocation } from "./geocode";
 import { syncPersonLocations } from "./person-location";
-import { recordLinkPublications, refreshMissingPreviews, withPreviews } from "./link-preview";
+import { recordLinkPublications, refreshMissingPreviews, withoutRedundantVideos, withPreviews } from "./link-preview";
 import { diff, listEvents, recordEvent } from "./history";
 import { emptyToNull, normalizePhone, strictEmail, strictPhone } from "./normalize";
 import { findOrCreateProject } from "./projects";
@@ -185,11 +185,14 @@ export async function createPerson(input: z.input<typeof personCreateSchema>, ct
   }
   // Liens : ceux déjà présents sur la fiche ne sont pas dupliqués
   const known = new Set((await db.select({ url: personLinks.url }).from(personLinks).where(eq(personLinks.personId, id))).map((l) => l.url));
-  const newLinks = await withPreviews(data.links.filter((l) => !known.has(l.url)));
+  // Vidéo déjà présentée par une page Triple Performance de la fiche : seule la page est gardée
+  const { links: newLinks, removeIds: redundantVideoIds } = await withoutRedundantVideos("person", id, await withPreviews(data.links.filter((l) => !known.has(l.url))));
+  const removedLinks = redundantVideoIds.length ? await db.select({ url: personLinks.url, title: personLinks.title }).from(personLinks).where(inArray(personLinks.id, redundantVideoIds)) : [];
+  if (removedLinks.length) await db.delete(personLinks).where(and(eq(personLinks.personId, id), inArray(personLinks.id, redundantVideoIds)));
   if (newLinks.length) await db.insert(personLinks).values(newLinks.map((l) => ({ ...l, personId: id })));
   await recordLinkPublications({ type: "person", id }, newLinks, ctx);
-  if (existing && newLinks.length) {
-    await recordEvent({ subjects: [{ type: "person", id }], kind: "updated", text: data.sourceNote || null, data: { addedLinks: newLinks.map((l) => ({ url: l.url })) }, ...ctx });
+  if (existing && (newLinks.length || removedLinks.length)) {
+    await recordEvent({ subjects: [{ type: "person", id }], kind: "updated", text: data.sourceNote || null, data: { addedLinks: newLinks.map((l) => ({ url: l.url })), removedLinks }, ...ctx });
   }
   if (!existing) {
     await recordEvent({ subjects: [{ type: "person", id }], kind: "created", text: data.sourceNote || null, ...ctx, occurredAt: data.occurredAt ? new Date(data.occurredAt) : undefined });
@@ -248,7 +251,9 @@ export async function updatePerson(id: number, input: z.input<typeof personUpdat
   // Point recalculé si absent ou si la localisation change (hors transaction : appel réseau au géocodeur)
   if (current) Object.assign(values, await completeLocation(current, values));
   // Aperçu des nouveaux liens (hors transaction : lecture des pages)
-  const newLinks = await withPreviews(addLinks ?? []);
+  // Vidéo déjà présentée par une page Triple Performance de la fiche : seule la page est gardée
+  const { links: newLinks, skipped: skippedLinks, removeIds: redundantVideoIds } = await withoutRedundantVideos("person", id, await withPreviews(addLinks ?? []));
+  const linkIdsToRemove = [...(removeLinkIds ?? []), ...redundantVideoIds];
   return db.transaction(async (tx) => {
     const [before] = await tx.select().from(persons).where(eq(persons.id, id));
     if (!before) throw new Error(`Personne #${id} introuvable`);
@@ -283,12 +288,12 @@ export async function updatePerson(id: number, input: z.input<typeof personUpdat
     if (newLinks.length) await tx.insert(personLinks).values(newLinks.map((l) => ({ ...l, personId: id })));
     await recordLinkPublications({ type: "person", id }, newLinks, ctx, tx);
     // Liens supprimés : on garde leur URL dans l'historique
-    const removedLinks = removeLinkIds?.length
-      ? await tx.select({ url: personLinks.url, title: personLinks.title }).from(personLinks).where(and(eq(personLinks.personId, id), inArray(personLinks.id, removeLinkIds)))
+    const removedLinks = linkIdsToRemove.length
+      ? await tx.select({ url: personLinks.url, title: personLinks.title }).from(personLinks).where(and(eq(personLinks.personId, id), inArray(personLinks.id, linkIdsToRemove)))
       : [];
-    if (removedLinks.length) await tx.delete(personLinks).where(and(eq(personLinks.personId, id), inArray(personLinks.id, removeLinkIds!)));
+    if (removedLinks.length) await tx.delete(personLinks).where(and(eq(personLinks.personId, id), inArray(personLinks.id, linkIdsToRemove)));
 
-    const relationsChanged = [addedTagIds, removeTagIds, addedStructureIds, removeStructureIds, addedProjectIds, removeProjectIds, addLinks, removedLinks].some((l) => l?.length);
+    const relationsChanged = [addedTagIds, removeTagIds, addedStructureIds, removeStructureIds, addedProjectIds, removeProjectIds, newLinks, skippedLinks, removedLinks].some((l) => l?.length);
     if (Object.keys(changes).length || relationsChanged) {
       await recordEvent(
         {
@@ -307,8 +312,9 @@ export async function updatePerson(id: number, input: z.input<typeof personUpdat
             removedStructureIds: removeStructureIds ?? [],
             addedProjectIds,
             removedProjectIds: removeProjectIds ?? [],
-            addedLinks: addLinks ?? [],
+            addedLinks: newLinks.map(({ url, title }) => ({ url, title })),
             removedLinks,
+            ...(skippedLinks.length ? { skippedLinks: skippedLinks.map(({ url, title }) => ({ url, title })) } : {}),
           },
           ...ctx,
         },

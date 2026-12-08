@@ -206,6 +206,8 @@ const linkColumns = () => ({
   previewFetchedAt: datetime("preview_fetched_at"),
   /** Date de création / publication de la page (lue avec l'aperçu) */
   publishedAt: datetime("published_at"),
+  /** Page Triple Performance d'une vidéo : URL de la vidéo (propriété « A une URL de vidéo ») ; la vidéo seule est alors redondante */
+  videoUrl: varchar("video_url", { length: 2048 }),
   createdAt: createdAt(),
 });
 
@@ -333,6 +335,10 @@ export const structures = mysqlTable(
     department: varchar("department", { length: 3 }),
     country: varchar("country", { length: 2 }).notNull().default("FR"),
     region: varchar("region", { length: 255 }),
+    lat: decimal("lat", { precision: 9, scale: 6, mode: "number" }),
+    lng: decimal("lng", { precision: 9, scale: 6, mode: "number" }),
+    /** Précision du point calculé (null = point saisi) ; voir geo-rules.ts */
+    geoPrecision: mysqlEnum("geo_precision", geoPrecisions),
     createdAt: createdAt(),
     updatedAt: updatedAt(),
   },
@@ -418,6 +424,17 @@ export const projects = mysqlTable("projects", {
   endDate: datetime("end_date"),
   createdAt: createdAt(),
 });
+
+/** Liens d'un projet (page Triple Performance, dossier ou document Google Drive…) */
+export const projectLinks = mysqlTable(
+  "project_links",
+  {
+    id: id(),
+    projectId: fk("project_id").notNull().references(() => projects.id, { onDelete: "cascade" }),
+    ...linkColumns(),
+  },
+  (t) => [index("project_links_project_idx").on(t.projectId)],
+);
 
 export const projectFarms = mysqlTable(
   "project_farms",
@@ -575,6 +592,11 @@ export const personLinksRelations = relations(personLinks, ({ one }) => ({
 export const projectsRelations = relations(projects, ({ many }) => ({
   farms: many(projectFarms),
   persons: many(projectPersons),
+  links: many(projectLinks),
+}));
+
+export const projectLinksRelations = relations(projectLinks, ({ one }) => ({
+  project: one(projects, { fields: [projectLinks.projectId], references: [projects.id] }),
 }));
 
 export const projectFarmsRelations = relations(projectFarms, ({ one }) => ({

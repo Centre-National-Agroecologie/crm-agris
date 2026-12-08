@@ -27,7 +27,7 @@ import { DEFAULT_COUNTRY, isFrance } from "./countries";
 import { countryField } from "./country-field";
 export { countryField };
 import { bboxSchema } from "./bbox";
-import { recordLinkPublications, refreshMissingPreviews, withPreviews } from "./link-preview";
+import { recordLinkPublications, refreshMissingPreviews, withoutRedundantVideos, withPreviews } from "./link-preview";
 import { geoPrecisions } from "./geo-rules";
 import { completeLocation } from "./geocode";
 import { syncFarmContactsLocation, syncPersonLocations } from "./person-location";
@@ -423,7 +423,8 @@ export async function createFarm(input: FarmCreate, ctx: { authorId: number | nu
   const location = { country, department: departmentFor(country, data.postalCode, data.department), lat: data.lat, lng: data.lng, geoPrecision: data.geoPrecision ?? null };
   // Hors transaction : appel réseau au géocodeur
   Object.assign(location, await completeLocation(null, { ...data, ...location }));
-  const links = await withPreviews(data.links);
+  // Une vidéo présentée par une page Triple Performance de la liste n'est gardée que via cette page
+  const { links } = await withoutRedundantVideos("farm", null, await withPreviews(data.links));
   return db.transaction(async (tx) => {
     const sourcePersonId = data.source ? await upsertPerson(tx, data.source, ctx.authorId, country) : null;
     const [res] = await tx.insert(farms).values({
@@ -578,7 +579,9 @@ export async function updateFarm(id: number, input: FarmUpdate, ctx: { authorId:
   };
   // Point recalculé si absent ou si l'adresse change (hors transaction : appel réseau au géocodeur)
   if (current) Object.assign(values, await completeLocation(current, values));
-  const newLinks = await withPreviews(addLinks ?? []);
+  // Vidéo déjà présentée par une page Triple Performance de la fiche : seule la page est gardée
+  const { links: newLinks, skipped: skippedLinks, removeIds: redundantVideoIds } = await withoutRedundantVideos("farm", id, await withPreviews(addLinks ?? []));
+  const linkIdsToRemove = [...(removeLinkIds ?? []), ...redundantVideoIds];
   return db.transaction(async (tx) => {
     const [before] = await tx.select().from(farms).where(eq(farms.id, id));
     if (!before) throw new Error(`Ferme #${id} introuvable`);
@@ -599,10 +602,10 @@ export async function updateFarm(id: number, input: FarmUpdate, ctx: { authorId:
     }
     if (removeTagIds?.length) await tx.delete(farmTags).where(and(eq(farmTags.farmId, id), inArray(farmTags.tagId, removeTagIds)));
     // Liens supprimés : on garde leur URL dans l'historique
-    const removedLinks = removeLinkIds?.length
-      ? await tx.select({ url: farmLinks.url, title: farmLinks.title }).from(farmLinks).where(and(eq(farmLinks.farmId, id), inArray(farmLinks.id, removeLinkIds)))
+    const removedLinks = linkIdsToRemove.length
+      ? await tx.select({ url: farmLinks.url, title: farmLinks.title }).from(farmLinks).where(and(eq(farmLinks.farmId, id), inArray(farmLinks.id, linkIdsToRemove)))
       : [];
-    if (removedLinks.length) await tx.delete(farmLinks).where(and(eq(farmLinks.farmId, id), inArray(farmLinks.id, removeLinkIds!)));
+    if (removedLinks.length) await tx.delete(farmLinks).where(and(eq(farmLinks.farmId, id), inArray(farmLinks.id, linkIdsToRemove)));
     if (removeProjectIds?.length) await tx.delete(projectFarms).where(and(eq(projectFarms.farmId, id), inArray(projectFarms.projectId, removeProjectIds)));
     // Commentaires par projet : seuls ceux qui changent sont enregistrés et tracés
     const changedProjectNotes: { projectId: number; from: string | null; to: string | null }[] = [];
@@ -621,7 +624,7 @@ export async function updateFarm(id: number, input: FarmUpdate, ctx: { authorId:
       await tx.insert(farmStructures).values({ farmId: id, structureId }).onDuplicateKeyUpdate({ set: { farmId: id } });
     }
     if (removeStructureIds?.length) await tx.delete(farmStructures).where(and(eq(farmStructures.farmId, id), inArray(farmStructures.structureId, removeStructureIds)));
-    const relationsChanged = [addedTagIds, removeTagIds, addLinks, removedLinks, addProjects, removeProjectIds, changedProjectNotes, addedStructureIds, removeStructureIds].some((l) => l?.length);
+    const relationsChanged = [addedTagIds, removeTagIds, newLinks, skippedLinks, removedLinks, addProjects, removeProjectIds, changedProjectNotes, addedStructureIds, removeStructureIds].some((l) => l?.length);
     if (Object.keys(changes).length || relationsChanged) {
       await recordEvent(
         {
@@ -637,8 +640,9 @@ export async function updateFarm(id: number, input: FarmUpdate, ctx: { authorId:
             changes,
             addedTagIds,
             removedTagIds: removeTagIds ?? [],
-            addedLinks: addLinks ?? [],
+            addedLinks: newLinks.map(({ url, title }) => ({ url, title })),
             removedLinks,
+            ...(skippedLinks.length ? { skippedLinks: skippedLinks.map(({ url, title }) => ({ url, title })) } : {}),
             addedProjects: addProjects ?? [],
             removedProjectIds: removeProjectIds ?? [],
             ...(changedProjectNotes.length ? { projectNotes: changedProjectNotes } : {}),

@@ -50,14 +50,19 @@ export function LinkCard({ link: l, onRemove }: { link: LinkData; onRemove: () =
   );
 }
 
-/** Liste de liens en cartes + champ d'ajout (seule l'URL est demandée : titre, illustration et type sont lus sur la page) */
-export function LinksEditor({ links, onAdd, onRemove, placeholder = "Coller un lien (Triple Performance, vidéo, site…)" }: {
+/**
+ * Liste de liens en cartes + champ d'ajout (seule l'URL est demandée : titre, illustration et type sont lus sur la page).
+ * `withLabel` : champ « titre » facultatif, utile pour les liens Google Drive dont la page privée ne donne pas de titre.
+ */
+export function LinksEditor({ links, onAdd, onRemove, placeholder = "Coller un lien (Triple Performance, vidéo, site…)", withLabel = false }: {
   links: LinkData[];
-  onAdd: (url: string) => Promise<unknown>;
+  onAdd: (url: string, label?: string) => Promise<unknown>;
   onRemove: (id: number) => void;
   placeholder?: string;
+  withLabel?: boolean;
 }) {
   const [url, setUrl] = useState("");
+  const [label, setLabel] = useState("");
   const [adding, setAdding] = useState(false);
   return (
     <>
@@ -74,14 +79,16 @@ export function LinksEditor({ links, onAdd, onRemove, placeholder = "Coller un l
           e.preventDefault();
           setAdding(true);
           try {
-            await onAdd(url.trim());
+            await onAdd(url.trim(), label.trim() || undefined);
             setUrl("");
+            setLabel("");
           } finally {
             setAdding(false);
           }
         }}
       >
         <input type="url" required placeholder={placeholder} value={url} onChange={(e) => setUrl(e.target.value)} />
+        {withLabel && <input type="text" placeholder="Titre (facultatif)" value={label} onChange={(e) => setLabel(e.target.value)} />}
         <button type="submit" disabled={adding}>
           {adding ? "Lecture de la page…" : "Ajouter le lien"}
         </button>

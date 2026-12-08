@@ -16,6 +16,7 @@
     "auth:login-link": "bun ./scripts/login-link.ts",
     "geo:missing": "bun ./scripts/geolocate-missing.ts",
     "links:preview": "bun ./scripts/link-previews.ts",
+    "links:videos": "bun ./scripts/link-videos.ts",
     "links:dates": "bun ./scripts/link-dates.ts",
     "tp:projects": "bun ./scripts/tripleperformance-projects.ts"
   },

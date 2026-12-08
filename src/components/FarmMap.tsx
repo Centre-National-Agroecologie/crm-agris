@@ -6,6 +6,12 @@ import { framingPoints, METROPOLITAN_FRANCE as FR } from "@/lib/geo-rules";
 type Point = { id: number; name: string; lat: number | null; lng: number | null; href?: string; color?: string };
 type Leaflet = typeof import("leaflet");
 
+/** Couleur de point : une variable CSS (`var(--cna-yellow)`) est résolue, SVG ne la lirait pas dans un attribut */
+const cssColor = (c: string | undefined) => {
+  const v = c?.match(/^var\((--[\w-]+)\)$/)?.[1];
+  return v ? getComputedStyle(document.documentElement).getPropertyValue(v).trim() || undefined : c;
+};
+
 /** Vue par défaut : France métropolitaine entière */
 const showFrance = (m: import("leaflet").Map) => m.fitBounds([[FR.south, FR.west], [FR.north, FR.east]], { animate: false });
 
@@ -107,7 +113,7 @@ export default function FarmMap({
     markerById.current.clear();
     const located = farms.filter((f) => f.lat != null && f.lng != null);
     for (const f of located) {
-      const marker = L.circleMarker([f.lat!, f.lng!], { radius: 6, color: f.color ?? "#2d7465", fillOpacity: 0.8 })
+      const marker = L.circleMarker([f.lat!, f.lng!], { radius: 6, color: cssColor(f.color) ?? "#2d7465", fillOpacity: 0.8 })
         .bindPopup(`<a href="${f.href ?? `/fermes/${f.id}`}">${f.name.replace(/</g, "&lt;")}</a>`)
         .addTo(markers);
       markerById.current.set(f.id, marker);

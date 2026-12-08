@@ -125,6 +125,7 @@ export function describeEventData(data: unknown, names: Names = {}): HistoryDeta
   for (const [key, label] of [
     ["addedLinks", "Liens ajoutés"],
     ["removedLinks", "Liens retirés"],
+    ["skippedLinks", "Vidéos non ajoutées (déjà présentées par une page Triple Performance)"],
   ] as const) {
     const l = Array.isArray(d[key]) ? (d[key] as { url?: string; title?: string | null }[]).map(linkLabel).filter(Boolean) : [];
     if (l.length) lines.push({ label, value: list(l) });

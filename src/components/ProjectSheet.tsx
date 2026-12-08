@@ -1,7 +1,8 @@
-/** Fiche projet modifiable : description, dates, fermes et personnes participantes (avec carte), historique */
+/** Fiche projet modifiable : description, dates, liens, fermes et personnes participantes (avec carte), historique */
 import { useState } from "react";
 import type { getProject } from "@/lib/projects";
 import FarmMap from "./FarmMap";
+import { LinksEditor } from "./LinkCard";
 import { api, Autocomplete, Editable } from "./inputs";
 import { AddPerson, HistoryPanel, fullName, searchJson } from "./shared";
 
@@ -54,6 +55,17 @@ export default function ProjectSheet({ initial }: { initial: Project }) {
 
       <div className="sheet-grid">
         <div className="sheet-main">
+          <section className="card">
+            <h3>Liens</h3>
+            <LinksEditor
+              links={project.links}
+              withLabel
+              placeholder="Coller un lien (page Triple Performance, dossier ou document Google Drive…)"
+              onAdd={(url, label) => patch({ addLinks: [{ url, ...(label ? { label } : {}) }] })}
+              onRemove={(id) => patch({ removeLinkIds: [id] })}
+            />
+          </section>
+
           <section className="card">
             <h3>
               Fermes ({project.farms.length}){" "}

@@ -14,6 +14,8 @@ export type LinkPreview = {
   faviconUrl: string | null;
   /** Date de création ou de publication de la page (vidéo mise en ligne, article, page Triple Performance) */
   publishedAt: Date | null;
+  /** Page Triple Performance d'une vidéo : URL de la vidéo présentée */
+  videoUrl?: string | null;
 };
 
 /** Type de lien d'après le domaine (plus besoin de le choisir à la saisie) */
@@ -27,6 +29,92 @@ export function detectLinkKind(url: string): LinkKind {
   if (host === "tripleperformance.fr" || host.endsWith(".tripleperformance.fr")) return "triple_performance";
   if (/(^|\.)(youtube\.com|youtu\.be|vimeo\.com|dailymotion\.com|peertube\.[a-z.]+)$/.test(host)) return "video";
   return "other";
+}
+
+/**
+ * Lien Google Drive, Docs, Sheets, Slides ou Forms : la page est privée (on n'y lirait qu'une page de connexion),
+ * l'aperçu est donc déduit de l'URL. null si ce n'est pas un lien Google Workspace.
+ */
+export function googleWorkspacePreview(url: string): LinkPreview | null {
+  let u: URL;
+  try {
+    u = new URL(url);
+  } catch {
+    return null;
+  }
+  const host = u.hostname;
+  const path = u.pathname;
+  const app = (name: string, favicon: string, what: string) => ({
+    title: what,
+    description: null,
+    imageUrl: null,
+    siteName: name,
+    faviconUrl: favicon,
+    publishedAt: null,
+  });
+  const DRIVE = "https://ssl.gstatic.com/images/branding/product/1x/drive_2020q4_32dp.png";
+  if (host === "drive.google.com") {
+    if (/\/folders\//.test(path)) return app("Google Drive", DRIVE, "Dossier Google Drive");
+    return app("Google Drive", DRIVE, "Fichier Google Drive");
+  }
+  if (host === "docs.google.com") {
+    const kind = path.split("/")[1];
+    const KINDS: Record<string, [string, string, string]> = {
+      document: ["Google Docs", "https://ssl.gstatic.com/docs/documents/images/kix-favicon7.ico", "Document Google Docs"],
+      spreadsheets: ["Google Sheets", "https://ssl.gstatic.com/docs/spreadsheets/favicon3.ico", "Tableur Google Sheets"],
+      presentation: ["Google Slides", "https://ssl.gstatic.com/docs/presentations/images/favicon5.ico", "Présentation Google Slides"],
+      forms: ["Google Forms", "https://ssl.gstatic.com/docs/spreadsheets/forms/favicon_qp2.png", "Formulaire Google Forms"],
+    };
+    const k = KINDS[kind ?? ""];
+    return k ? app(k[0], k[1], k[2]) : app("Google Drive", DRIVE, "Fichier Google Drive");
+  }
+  return null;
+}
+
+/**
+ * Identifiant d'une vidéo, quelle que soit la forme de l'URL (youtu.be, watch?v=, embed, shorts, m.youtube…),
+ * pour reconnaître une même vidéo. null si l'URL n'est pas celle d'une vidéo connue.
+ */
+export function videoKey(url: string | null | undefined): string | null {
+  if (!url) return null;
+  let u: URL;
+  try {
+    u = new URL(url.replace(/^\/\//, "https://"));
+  } catch {
+    return null;
+  }
+  const host = u.hostname.replace(/^(www|m|music)\./, "");
+  if (host === "youtu.be") return u.pathname.slice(1).split("/")[0] ? `youtube:${u.pathname.slice(1).split("/")[0]}` : null;
+  if (host === "youtube.com" || host === "youtube-nocookie.com") {
+    const id = u.searchParams.get("v") ?? u.pathname.match(/^\/(?:embed|shorts|live|v)\/([\w-]+)/)?.[1];
+    return id ? `youtube:${id}` : null;
+  }
+  if (host === "vimeo.com" || host === "player.vimeo.com") {
+    const id = u.pathname.match(/(\d{5,})/)?.[1];
+    return id ? `vimeo:${id}` : null;
+  }
+  if (host === "dailymotion.com" || host === "dai.ly") {
+    const id = u.pathname.match(/(?:\/video\/|^\/)([a-z0-9]+)/i)?.[1];
+    return id ? `dailymotion:${id}` : null;
+  }
+  return null;
+}
+
+type VideoLink = { url: string; kind: LinkKind; videoUrl?: string | null };
+
+/**
+ * Une vidéo déjà présentée par une page Triple Performance de la fiche ne garde que la page du wiki :
+ * - nouvelles vidéos couvertes par une page (existante ou ajoutée en même temps) → non ajoutées (`skipped`) ;
+ * - vidéos existantes couvertes par une page ajoutée → à supprimer (`removeIds`).
+ */
+export function dedupeVideoLinks<N extends VideoLink, E extends VideoLink & { id: number }>(newLinks: N[], existing: E[]) {
+  const covered = new Set([...existing, ...newLinks].filter((l) => l.kind === "triple_performance").map((l) => videoKey(l.videoUrl)).filter((k): k is string => k != null));
+  const isCovered = (l: VideoLink) => l.kind !== "triple_performance" && covered.has(videoKey(l.url) ?? "");
+  return {
+    links: newLinks.filter((l) => !isCovered(l)),
+    skipped: newLinks.filter(isCovered),
+    removeIds: existing.filter(isCovered).map((l) => l.id),
+  };
 }
 
 /** Domaine affiché sous la carte du lien */
