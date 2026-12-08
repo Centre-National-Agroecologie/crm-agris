@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { compareWithHubspot, hubspotValue, newContactProperties, pullValues, rankContacts, type HubspotContact } from "@/lib/hubspot-rules";
+import { compareWithHubspot, hubspotActionSchema, hubspotValue, newContactProperties, pullValues, rankContacts, type HubspotContact } from "@/lib/hubspot-rules";
 
 const contact = (c: Partial<HubspotContact>): HubspotContact => ({
   id: "1", firstName: null, lastName: null, email: null, phone: null, mobilePhone: null, company: null, jobTitle: null, address: null, postalCode: null, city: null, country: null, countryCode: null, crmUrl: null, ...c,
@@ -92,4 +92,12 @@ test("reprise : l'adresse vient d'un bloc, rue et code postal effacés si la com
   expect(pullValues({ city: "Auch" }, hs, { city: "city" })).toEqual({ address: "", postalCode: "", city: "Paris", country: "FR" });
   expect(pullValues({ city: "Paris" }, contact({ city: "Paris", postalCode: "75011" }), { postalCode: "zip" })).toEqual({ postalCode: "75011", city: "Paris" });
   expect(pullValues({ city: null }, hs, { phone: "phone" })).toEqual({ phone: "06 12 34 56 78" });
+});
+
+test("action HubSpot : reprise d'un seul champ acceptée (téléphone depuis le mobile)", () => {
+  expect(hubspotActionSchema.parse({ contactId: "12", pull: { phone: "mobilephone" } })).toEqual({ contactId: "12", pull: { phone: "mobilephone" } });
+  expect(hubspotActionSchema.parse({ contactId: "12", push: ["email"] })).toEqual({ contactId: "12", push: ["email"] });
+  expect(hubspotActionSchema.parse({ create: true })).toEqual({ create: true });
+  expect(hubspotActionSchema.safeParse({ contactId: "12", pull: { phone: "fax" } }).success).toBe(false);
+  expect(hubspotActionSchema.safeParse({ contactId: "12", pull: { inconnu: "phone" } }).success).toBe(false);
 });

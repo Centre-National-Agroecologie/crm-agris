@@ -3,6 +3,7 @@
  * personne du CRM avec ceux d'un contact HubSpot, propriétés d'un contact à créer, et ordre des contacts proposés
  * (lié, même email, même nom).
  */
+import { z } from "zod";
 import { countryName, normalizeCountry } from "./countries";
 import { normalizeEmail, normalizePhone } from "./normalize";
 
@@ -42,6 +43,20 @@ export const HUBSPOT_FIELDS = {
 } as const;
 export type HubspotField = keyof typeof HUBSPOT_FIELDS;
 export const HUBSPOT_FIELD_NAMES = Object.keys(HUBSPOT_FIELDS) as HubspotField[];
+
+const hubspotField = z.enum(HUBSPOT_FIELD_NAMES as [HubspotField, ...HubspotField[]]);
+/** Action demandée depuis la fiche (POST /api/persons/:id/hubspot) */
+export const hubspotActionSchema = z.union([
+  /** Création du contact HubSpot à partir de la fiche */
+  z.object({ create: z.literal(true) }),
+  /** Rapprochement choisi par l'utilisateur : reprise de valeurs HubSpot et/ou mise à jour du contact HubSpot */
+  z.object({
+    contactId: z.string().min(1),
+    // partialRecord : avec Zod 4, z.record sur une énumération exige toutes les clés (« Invalid input » sinon)
+    pull: z.partialRecord(hubspotField, z.enum(HUBSPOT_PROPERTIES)).optional(),
+    push: z.array(hubspotField).optional(),
+  }),
+]);
 
 type ComparedPerson = {
   firstName?: string | null;
