@@ -12,6 +12,8 @@ export type LinkPreview = {
   imageUrl: string | null;
   siteName: string | null;
   faviconUrl: string | null;
+  /** Date de création ou de publication de la page (vidéo mise en ligne, article, page Triple Performance) */
+  publishedAt: Date | null;
 };
 
 /** Type de lien d'après le domaine (plus besoin de le choisir à la saisie) */
@@ -109,7 +111,53 @@ export function parseLinkPreview(html: string, pageUrl: string): LinkPreview {
     imageUrl: absoluteHttps(meta.get("og:image") ?? meta.get("og:image:url") ?? meta.get("twitter:image"), pageUrl),
     siteName: cleanText(meta.get("og:site_name"), 255),
     faviconUrl: absoluteHttps(favicon ?? "/favicon.ico", pageUrl),
+    publishedAt: parsePublishedDate(html, meta),
   };
+}
+
+/** Date valide et passée (une date future ou absurde est ignorée) */
+export function validDate(s: string | undefined | null, now = Date.now()): Date | null {
+  if (!s) return null;
+  const d = new Date(s.trim());
+  return Number.isNaN(d.getTime()) || d.getTime() > now + 86_400_000 || d.getFullYear() < 1990 ? null : d;
+}
+
+/**
+ * Date de publication d'une page : métadonnées d'article (OpenGraph), microdonnées et JSON-LD (schema.org :
+ * datePublished, uploadDate des vidéos YouTube). Cherchée dans toute la page : YouTube la place loin dans le corps.
+ */
+export function parsePublishedDate(html: string, meta?: Map<string, string>): Date | null {
+  for (const key of ["article:published_time", "og:published_time", "datepublished", "date", "dc.date", "dcterms.created"]) {
+    const d = validDate(meta?.get(key));
+    if (d) return d;
+  }
+  const itemprop = html.match(/<meta\b[^>]*itemprop=["'](?:datePublished|uploadDate)["'][^>]*>/i);
+  if (itemprop) {
+    const d = validDate(attributes(itemprop[0]).content);
+    if (d) return d;
+  }
+  const json = html.match(/"(?:datePublished|uploadDate|publishDate)"\s*:\s*"([^"]+)"/);
+  return validDate(json?.[1]);
+}
+
+/** Titre de la page d'un wiki Triple Performance (/wiki/Titre ou ?title=Titre), pour interroger son API */
+export function tripleperformanceTitle(url: string): string | null {
+  try {
+    const u = new URL(url);
+    if (detectLinkKind(url) !== "triple_performance") return null;
+    const raw = u.searchParams.get("title") ?? (u.pathname.startsWith("/wiki/") ? u.pathname.slice(6) : null);
+    return raw ? decodeURIComponent(raw).replace(/_/g, " ") : null;
+  } catch {
+    return null;
+  }
+}
+
+/** Texte de l'événement « Publication » ajouté à l'historique d'interaction quand on ajoute un lien daté */
+export function publicationText(l: { url: string; kind: LinkKind; title: string | null; siteName: string | null }): string {
+  const title = l.title ? ` : « ${l.title} »` : ` : ${l.url}`;
+  if (l.kind === "triple_performance") return `Page Triple Performance créée${title}`;
+  if (l.kind === "video") return `Vidéo publiée${l.siteName ? ` sur ${l.siteName}` : ""}${title}`;
+  return `Page publiée sur ${l.siteName || displayDomain(l.url)}${title}`;
 }
 
 /** Adresse IP interne (boucle locale, réseau privé, lien local…) : interdite pour éviter de sonder le réseau interne */

@@ -1,10 +1,12 @@
 /** Éléments partagés par les fiches ferme, personne et structure. */
 import { useRef, useState } from "react";
+import { interactionHistoryKinds, interactionKinds } from "@/lib/history-kinds";
+import type { HistoryDetail } from "@/lib/history-format";
 import { formatPhone } from "@/lib/normalize";
-import { api, Autocomplete } from "./inputs";
+import { api, Autocomplete, Editable } from "./inputs";
 
 export type PersonOption = { id: number; firstName: string | null; lastName: string; email: string | null; phone: string | null; isAdvisor: boolean };
-export type HistoryItem = { id: number; occurredAt: string | Date; kind: string; text: string | null; origin: string; authorName: string | null };
+export type HistoryItem = { id: number; occurredAt: string | Date; kind: string; text: string | null; origin: string; authorName: string | null; details?: HistoryDetail[] };
 
 export const fullName = (p: { firstName: string | null; lastName: string }) => [p.firstName, p.lastName].filter(Boolean).join(" ");
 export const fmtDate = (d: string | Date | null | undefined) => (d ? new Date(d).toLocaleDateString("fr-FR", { day: "numeric", month: "short", year: "numeric" }) : "");
@@ -17,11 +19,12 @@ export const KIND_LABELS: Record<string, string> = {
   meeting: "Rencontre",
   visit: "Visite",
   created: "Création",
-  updated: "Modification",
+  updated: "Ajout de données dans la fiche",
   status_changed: "Statut",
   merged: "Fusion",
   imported: "Import",
   deleted: "Suppression",
+  publication: "Publication",
 };
 
 /** Ajout d'une personne : existante (autocomplétion) ou nouvelle (petit formulaire) */
@@ -53,7 +56,7 @@ export function AddPerson({ placeholder, onAdd }: { placeholder: string; onAdd: 
       placeholder={placeholder}
       minChars={2}
       search={(q) => searchJson(`/api/persons?q=${encodeURIComponent(q)}`)}
-      label={(p) => fullName(p) + (p.email ? ` (${p.email})` : p.phone ? ` (${formatPhone(p.phone)})` : "") + (p.isAdvisor ? " · conseiller" : "")}
+      label={(p) => fullName(p) + (p.email ? ` (${p.email})` : p.phone ? ` (${formatPhone(p.phone)})` : "") + (p.isAdvisor ? " · personne relais" : "")}
       onPick={(p) => onAdd({ id: p.id, lastName: p.lastName })}
       createLabel={(q) => `Nouvelle personne « ${q} »…`}
       onCreate={(q) => {
@@ -64,7 +67,7 @@ export function AddPerson({ placeholder, onAdd }: { placeholder: string; onAdd: 
   );
 }
 
-/** Historique d'une fiche, avec ajout manuel d'une interaction */
+/** Historique d'une fiche en deux blocs : interactions (saisie manuelle) puis modifications (tracées automatiquement) */
 export function HistoryPanel({
   subjectType,
   subjectId,
@@ -77,46 +80,101 @@ export function HistoryPanel({
   run: (action: () => Promise<unknown>) => Promise<unknown>;
 }) {
   const [draft, setDraft] = useState({ kind: "note", text: "" });
+  const isInteraction = (e: HistoryItem) => (interactionHistoryKinds as readonly string[]).includes(e.kind);
+  const interactions = history.filter(isInteraction);
+  const modifications = history.filter((e) => !isInteraction(e));
   return (
-    <section className="card">
-      <h3>Historique</h3>
-      <form
-        className="inline-form"
-        onSubmit={async (e) => {
-          e.preventDefault();
-          await run(() => api("/api/history", "POST", { subjectType, subjectId, ...draft }));
-          setDraft({ kind: "note", text: "" });
-        }}
-      >
-        <select value={draft.kind} onChange={(e) => setDraft({ ...draft, kind: e.target.value })}>
-          {["note", "call", "email", "meeting", "visit"].map((k) => (
-            <option key={k} value={k}>
-              {KIND_LABELS[k]}
-            </option>
-          ))}
-        </select>
-        <input required placeholder="Ajouter une interaction…" value={draft.text} onChange={(e) => setDraft({ ...draft, text: e.target.value })} />
-        <button type="submit">Ajouter</button>
-      </form>
-      <ul className="history">
-        {history.map((e) => (
-          <li key={e.id}>
-            <span className="muted">
-              {fmtDate(e.occurredAt)} · {KIND_LABELS[e.kind] ?? e.kind} · {e.authorName ?? e.origin}
-              {e.origin !== "web" && e.authorName ? ` (${e.origin})` : ""}
-            </span>
-            {e.text && <div>{e.text}</div>}
-          </li>
-        ))}
-        {history.length === 0 && <li className="muted">Aucun événement.</li>}
-      </ul>
-    </section>
+    <>
+      <section className="card">
+        <h3>Historique d'interaction</h3>
+        <form
+          className="inline-form"
+          onSubmit={async (e) => {
+            e.preventDefault();
+            await run(() => api("/api/history", "POST", { subjectType, subjectId, ...draft }));
+            setDraft({ kind: "note", text: "" });
+          }}
+        >
+          <select value={draft.kind} onChange={(e) => setDraft({ ...draft, kind: e.target.value })}>
+            {interactionKinds.map((k) => (
+              <option key={k} value={k}>
+                {KIND_LABELS[k]}
+              </option>
+            ))}
+          </select>
+          <input required placeholder="Ajouter une interaction…" value={draft.text} onChange={(e) => setDraft({ ...draft, text: e.target.value })} />
+          <button type="submit">Ajouter</button>
+        </form>
+        <HistoryList items={interactions} empty="Aucune interaction." />
+      </section>
+      <section className="card">
+        <h3>Historique de modification</h3>
+        <HistoryList items={modifications} empty="Aucune modification." />
+      </section>
+    </>
   );
 }
 
-/** Bloc statut : « ne plus solliciter » (avec raison) / réactiver, signalement « à vérifier » et suppression définitive */
+function HistoryList({ items, empty }: { items: HistoryItem[]; empty: string }) {
+  return (
+    <ul className="history">
+      {items.map((e) => (
+        <li key={e.id}>
+          <span className="muted">
+            {fmtDate(e.occurredAt)} · {KIND_LABELS[e.kind] ?? e.kind} · {e.authorName ?? e.origin}
+            {e.origin !== "web" && e.authorName ? ` (${e.origin})` : ""}
+          </span>
+          {e.text && <div>{e.text}</div>}
+          {e.details && e.details.length > 0 && (
+            <ul className="history-details">
+              {e.details.map((d, i) => (
+                <HistoryDetailLine key={i} detail={d} />
+              ))}
+            </ul>
+          )}
+        </li>
+      ))}
+      {items.length === 0 && <li className="muted">{empty}</li>}
+    </ul>
+  );
+}
+
+/** Une ligne du détail d'une modification ; texte sur plusieurs lignes ou long : avant et après l'un sous l'autre */
+function HistoryDetailLine({ detail: d }: { detail: HistoryDetail }) {
+  if (d.value !== undefined) {
+    return (
+      <li>
+        {d.label} : {d.value}
+      </li>
+    );
+  }
+  const long = [d.from, d.to].some((v) => v && (v.includes("\n") || v.length > 80));
+  if (!long) {
+    return (
+      <li>
+        {d.label} : <span className={d.from === "(vide)" ? "muted" : "before"}>{d.from}</span> → <span className="after">{d.to}</span>
+      </li>
+    );
+  }
+  return (
+    <li>
+      {d.label} :
+      <div className="change-block before">
+        <small>Avant</small>
+        {d.from}
+      </div>
+      <div className="change-block after">
+        <small>Après</small>
+        {d.to}
+      </div>
+    </li>
+  );
+}
+
+/** Bloc statut : procédure de contact, « ne plus solliciter » (avec raison) / réactiver, signalement « à vérifier » et suppression définitive */
 export function StatusPanel({
   status,
+  contactProcedure,
   hasReviewNote,
   what,
   onPatch,
@@ -124,6 +182,8 @@ export function StatusPanel({
   deleteWarning,
 }: {
   status: string;
+  /** Comment contacter la ferme ou la personne (texte libre) */
+  contactProcedure: string | null;
   hasReviewNote: boolean;
   what: string;
   onPatch: (body: Record<string, unknown>) => Promise<unknown>;
@@ -141,6 +201,16 @@ export function StatusPanel({
   return (
     <section className="card">
       <h3>Statut</h3>
+      <div className="contact-procedure">
+        <span className="toggle-label">Procédure de contact</span>
+        <Editable
+          boxed
+          multiline
+          value={contactProcedure}
+          placeholder={`Comment contacter ${what} (passer par…, horaires, canal préféré)`}
+          onSave={(v) => onPatch({ contactProcedure: v })}
+        />
+      </div>
       <Toggle
         checked={active && reason === null}
         label="Peut être sollicité"

@@ -9,7 +9,7 @@ import { countryField, departmentFor, farmCreateSchema, findSamePerson, isoDate,
 import { DEFAULT_COUNTRY, isFrance } from "./countries";
 import { completeLocation } from "./geocode";
 import { syncPersonLocations } from "./person-location";
-import { refreshMissingPreviews, withPreviews } from "./link-preview";
+import { recordLinkPublications, refreshMissingPreviews, withPreviews } from "./link-preview";
 import { diff, listEvents, recordEvent } from "./history";
 import { emptyToNull, normalizePhone, strictEmail, strictPhone } from "./normalize";
 import { findOrCreateProject } from "./projects";
@@ -115,7 +115,8 @@ export const personCreateSchema = personInput.omit({ id: true }).extend({
   /** Présentation de la personne (parcours, pratiques, rôle) */
   description: z.string().optional(),
   notes: z.string().optional(),
-  /** Localisation (ville, code postal, département) ; sans point GPS, il est calculé (même approximatif) */
+  /** Localisation (adresse, ville, code postal, département) ; sans point GPS, il est calculé (même approximatif) */
+  address: z.string().optional(),
   city: z.string().optional(),
   postalCode: z.string().optional(),
   department: farmCreateSchema.shape.department,
@@ -157,6 +158,7 @@ export async function createPerson(input: z.input<typeof personCreateSchema>, ct
       jobTitle: data.jobTitle,
       description: data.description,
       notes: data.notes,
+      address: data.address,
       city: data.city,
       postalCode: data.postalCode,
       lat: data.lat,
@@ -185,6 +187,7 @@ export async function createPerson(input: z.input<typeof personCreateSchema>, ct
   const known = new Set((await db.select({ url: personLinks.url }).from(personLinks).where(eq(personLinks.personId, id))).map((l) => l.url));
   const newLinks = await withPreviews(data.links.filter((l) => !known.has(l.url)));
   if (newLinks.length) await db.insert(personLinks).values(newLinks.map((l) => ({ ...l, personId: id })));
+  await recordLinkPublications({ type: "person", id }, newLinks, ctx);
   if (existing && newLinks.length) {
     await recordEvent({ subjects: [{ type: "person", id }], kind: "updated", text: data.sourceNote || null, data: { addedLinks: newLinks.map((l) => ({ url: l.url })) }, ...ctx });
   }
@@ -206,7 +209,9 @@ export const personUpdateSchema = z.object({
   isFarmer: z.boolean().optional(),
   status: z.enum(["active", "do_not_contact"]).optional(),
   statusReason: z.string().optional(),
-  hubspotOptIn: z.boolean().optional(),
+  /** Procédure de contact (texte libre) ; chaîne vide pour l'effacer */
+  contactProcedure: z.string().optional(),
+  address: z.string().optional(),
   city: z.string().optional(),
   postalCode: z.string().optional(),
   department: farmCreateSchema.shape.department,
@@ -276,6 +281,7 @@ export async function updatePerson(id: number, input: z.input<typeof personUpdat
     if (removeProjectIds?.length) await tx.delete(projectPersons).where(and(eq(projectPersons.personId, id), inArray(projectPersons.projectId, removeProjectIds)));
 
     if (newLinks.length) await tx.insert(personLinks).values(newLinks.map((l) => ({ ...l, personId: id })));
+    await recordLinkPublications({ type: "person", id }, newLinks, ctx, tx);
     // Liens supprimés : on garde leur URL dans l'historique
     const removedLinks = removeLinkIds?.length
       ? await tx.select({ url: personLinks.url, title: personLinks.title }).from(personLinks).where(and(eq(personLinks.personId, id), inArray(personLinks.id, removeLinkIds)))

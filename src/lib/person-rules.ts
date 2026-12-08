@@ -52,31 +52,31 @@ export function duplicateContactPairs(contacts: Contact[]): [number, number][] {
   return pairs;
 }
 
-const LOCATION_FIELDS = ["city", "postalCode", "department", "country", "region", "lat", "lng", "geoPrecision"] as const;
+const LOCATION_FIELDS = ["address", "city", "postalCode", "department", "country", "region", "lat", "lng", "geoPrecision"] as const;
 const empty = (v: unknown) => v == null || v === "";
 
 /**
  * Valeurs à reporter sur la fiche gardée lors de la fusion de deux personnes : champs vides complétés par l'autre
- * fiche, notes et descriptions différentes mises bout à bout, rôles (agriculteur, conseiller) et accord HubSpot
- * cumulés. La localisation est reprise en bloc si la fiche gardée n'a pas de localisation propre.
+ * fiche, notes et descriptions différentes mises bout à bout, rôles (agriculteur, conseiller) cumulés.
+ * La localisation est reprise en bloc si la fiche gardée n'a pas de localisation propre.
  */
 export function mergedPersonValues<T extends Record<string, unknown>>(keep: T, other: T): Partial<T> {
   const out: Record<string, unknown> = {};
   for (const f of ["firstName", "phone", "email", "jobTitle", "reviewNote", "statusReason", "hubspotContactId"]) {
     if (empty(keep[f]) && !empty(other[f])) out[f] = other[f];
   }
-  for (const f of ["description", "notes"]) {
+  for (const f of ["description", "notes", "contactProcedure"]) {
     const [a, b] = [keep[f] as string | null, other[f] as string | null];
     if (!empty(b) && a?.trim() !== b?.trim()) out[f] = empty(a) ? b : `${a}\n\n${b}`;
   }
-  for (const f of ["isFarmer", "isAdvisor", "hubspotOptIn"]) if (!keep[f] && other[f]) out[f] = true;
+  for (const f of ["isFarmer", "isAdvisor"]) if (!keep[f] && other[f]) out[f] = true;
   if (other.status === "do_not_contact" && keep.status !== "do_not_contact") {
     // Une demande de ne plus être sollicité vaut pour la personne, quelle que soit la fiche où elle a été notée
     out.status = "do_not_contact";
     if (empty(keep.statusReason)) out.statusReason = other.statusReason;
   }
   const ownPlace = (p: T) =>
-    !empty(p.city) || !empty(p.postalCode) || !inheritsFarmLocation({ lat: (p.lat as number | null) ?? null, geoPrecision: (p.geoPrecision as GeoPrecision | null) ?? null });
+    !empty(p.address) || !empty(p.city) || !empty(p.postalCode) || !inheritsFarmLocation({ lat: (p.lat as number | null) ?? null, geoPrecision: (p.geoPrecision as GeoPrecision | null) ?? null });
   if (!ownPlace(keep) && ownPlace(other)) for (const f of LOCATION_FIELDS) out[f] = other[f];
   return out as Partial<T>;
 }

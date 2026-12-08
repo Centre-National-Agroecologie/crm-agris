@@ -96,20 +96,24 @@ export function Autocomplete<T>({
   onCreate?: (text: string) => unknown;
   createLabel?: (q: string) => string;
   placeholder?: string;
+  /** Nombre de caractères avant de chercher ; 0 : la liste s'ouvre dès le clic dans le champ */
   minChars?: number;
 }) {
   const [q, setQ] = useState("");
   const [options, setOptions] = useState<T[]>([]);
   const [open, setOpen] = useState(false);
   const [active, setActive] = useState(0);
+  // Incrémenté à chaque clic dans le champ : relance la recherche (liste complète si minChars = 0)
+  const [reload, setReload] = useState(0);
   const seq = useRef(0);
 
   useEffect(() => {
+    if (!open) return;
     if (q.trim().length < minChars) return setOptions([]);
     const n = ++seq.current;
-    const t = setTimeout(() => search(q.trim()).then((r) => n === seq.current && setOptions(r)), 150);
+    const t = setTimeout(() => search(q.trim()).then((r) => n === seq.current && setOptions(r)), q.trim() ? 150 : 0);
     return () => clearTimeout(t);
-  }, [q]);
+  }, [q, reload]);
 
   const exact = options.some((o) => label(o).toLowerCase() === q.trim().toLowerCase());
   const entries: { text: string; run: () => unknown }[] = [
@@ -134,7 +138,8 @@ export function Autocomplete<T>({
           setOpen(true);
           setActive(0);
         }}
-        onFocus={() => setOpen(true)}
+        onFocus={() => (setOpen(true), setReload((r) => r + 1))}
+        onClick={() => !open && (setOpen(true), setReload((r) => r + 1))}
         onBlur={() => setTimeout(() => setOpen(false), 150)}
         onKeyDown={(e) => {
           if (e.key === "ArrowDown") setActive((a) => Math.min(a + 1, entries.length - 1));

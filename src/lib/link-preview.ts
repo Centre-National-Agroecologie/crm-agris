@@ -3,10 +3,22 @@
  * avec le lien (farm_links, person_links). Les URL sont saisies par les utilisateurs : on refuse les adresses du réseau interne,
  * on suit au plus 3 redirections (chacune revérifiée) et on limite durée et taille de la réponse.
  */
-import { and, desc, eq, isNotNull } from "drizzle-orm";
+import { and, desc, eq, isNotNull, sql } from "drizzle-orm";
 import { db, type Executor } from "@/db";
-import { farmLinks, personLinks } from "@/db/schema";
-import { detectLinkKind, isPrivateAddress, needsPreview, parseLinkPreview, type LinkKind, type LinkPreview } from "./link-rules";
+import { farmLinks, historyEvents, historySubjects, personLinks } from "@/db/schema";
+import { recordEvent, type Subject } from "./history";
+import {
+  detectLinkKind,
+  isPrivateAddress,
+  needsPreview,
+  parseLinkPreview,
+  parsePublishedDate,
+  publicationText,
+  tripleperformanceTitle,
+  validDate,
+  type LinkKind,
+  type LinkPreview,
+} from "./link-rules";
 
 const TIMEOUT_MS = 6000;
 const MAX_BYTES = 1_500_000;
@@ -55,13 +67,16 @@ async function youtubePreview(url: string): Promise<LinkPreview | null> {
   if (host !== "youtube.com" && host !== "youtu.be") return null;
   const { text } = await safeFetchText(`https://www.youtube.com/oembed?format=json&url=${encodeURIComponent(url)}`);
   const o = JSON.parse(text) as { title?: string; author_name?: string; thumbnail_url?: string };
-  // La description n'est pas dans l'oEmbed : on la prend dans la page si elle est servie
+  // La description et la date de mise en ligne ne sont pas dans l'oEmbed : on les prend dans la page si elle est servie
   let description: string | null = null;
+  let publishedAt: Date | null = null;
   try {
-    const page = parseLinkPreview((await safeFetchText(url)).text, url);
+    const html = (await safeFetchText(url)).text;
+    const page = parseLinkPreview(html, url);
     if (page.description && !/^Profitez des vidéos et de la musique/.test(page.description)) description = page.description;
+    publishedAt = parsePublishedDate(html);
   } catch {
-    /* description facultative */
+    /* description et date facultatives */
   }
   return {
     title: o.title ?? null,
@@ -69,7 +84,19 @@ async function youtubePreview(url: string): Promise<LinkPreview | null> {
     imageUrl: o.thumbnail_url?.replace(/^http:/, "https:") ?? null,
     siteName: "YouTube",
     faviconUrl: "https://www.youtube.com/favicon.ico",
+    publishedAt,
   };
+}
+
+/** Date de création d'une page Triple Performance : première révision, lue dans l'API du wiki (MediaWiki) */
+async function tripleperformanceCreation(url: string): Promise<Date | null> {
+  const title = tripleperformanceTitle(url);
+  if (!title) return null;
+  const api = new URL("/api.php", url);
+  api.search = new URLSearchParams({ action: "query", prop: "revisions", rvlimit: "1", rvdir: "newer", rvprop: "timestamp", titles: title, format: "json", formatversion: "2", redirects: "1" }).toString();
+  const { text } = await safeFetchText(api.toString());
+  const data = JSON.parse(text) as { query?: { pages?: { revisions?: { timestamp?: string }[] }[] } };
+  return validDate(data.query?.pages?.[0]?.revisions?.[0]?.timestamp);
 }
 
 /** Aperçu d'un lien, ou null si la page est inaccessible (le lien est enregistré quand même) */
@@ -79,9 +106,23 @@ export async function fetchLinkPreview(url: string): Promise<LinkPreview | null>
     if (yt) return yt;
     const { text, url: finalUrl, contentType } = await safeFetchText(url);
     if (!contentType.includes("html")) return null;
-    return parseLinkPreview(text, finalUrl);
+    const preview = parseLinkPreview(text, finalUrl);
+    const created = await tripleperformanceCreation(finalUrl).catch(() => null);
+    return created ? { ...preview, publishedAt: created } : preview;
   } catch (e) {
     console.warn(`Aperçu de lien impossible (${url}) :`, (e as Error).message);
+    return null;
+  }
+}
+
+/** Date de création de la page seule (aperçu déjà connu, lu avant que la date soit enregistrée) */
+export async function fetchPublishedAt(url: string): Promise<Date | null> {
+  try {
+    const created = await tripleperformanceCreation(url).catch(() => null);
+    if (created) return created;
+    const { text, contentType } = await safeFetchText(url);
+    return contentType.includes("html") ? parsePublishedDate(text) : null;
+  } catch {
     return null;
   }
 }
@@ -108,12 +149,12 @@ type LinkRow = { id: number; url: string; title: string | null; previewFetchedAt
 export async function cachedPreviewFields(url: string, q: Executor = db) {
   for (const t of Object.values(LINK_TABLES)) {
     const [cached] = await q
-      .select({ title: t.title, description: t.description, imageUrl: t.imageUrl, siteName: t.siteName, faviconUrl: t.faviconUrl, previewFetchedAt: t.previewFetchedAt })
+      .select({ title: t.title, description: t.description, imageUrl: t.imageUrl, siteName: t.siteName, faviconUrl: t.faviconUrl, publishedAt: t.publishedAt, previewFetchedAt: t.previewFetchedAt })
       .from(t)
       .where(and(eq(t.url, url), isNotNull(t.title)))
       .orderBy(desc(t.previewFetchedAt))
       .limit(1);
-    if (cached) return cached;
+    if (cached) return cached.publishedAt ? cached : { ...cached, publishedAt: await fetchPublishedAt(url) };
   }
   return linkPreviewFields(url);
 }
@@ -144,4 +185,48 @@ export async function refreshAllMissingPreviews() {
 /** Liens à enregistrer : type déduit de l'URL s'il n'est pas donné, aperçu (cache ou page) */
 export async function withPreviews<L extends { url: string; kind?: LinkKind }>(links: L[]) {
   return Promise.all(links.map(async (l) => ({ ...l, kind: l.kind ?? detectLinkKind(l.url), ...(await cachedPreviewFields(l.url)) })));
+}
+
+/**
+ * Historique d'interaction : pour chaque lien ajouté dont la page est datée, un événement « Publication » à la date
+ * de création de la page (vidéo mise en ligne, page Triple Performance créée…). Pas de doublon pour une même URL.
+ */
+export async function recordLinkPublications(
+  subject: Subject,
+  links: { url: string; kind: LinkKind; title?: string | null; siteName?: string | null; publishedAt?: Date | null }[],
+  ctx: { authorId?: number | null; origin?: string },
+  q: Executor = db,
+) {
+  let n = 0;
+  for (const l of links) {
+    if (!l.publishedAt) continue;
+    const [already] = await q
+      .select({ id: historyEvents.id })
+      .from(historyEvents)
+      .innerJoin(historySubjects, eq(historySubjects.eventId, historyEvents.id))
+      .where(
+        and(
+          eq(historyEvents.kind, "publication"),
+          eq(historySubjects.subjectType, subject.type),
+          eq(historySubjects.subjectId, subject.id),
+          sql`json_unquote(json_extract(${historyEvents.data}, '$.url')) = ${l.url}`,
+        ),
+      )
+      .limit(1);
+    if (already) continue;
+    await recordEvent(
+      {
+        subjects: [subject],
+        kind: "publication",
+        text: publicationText({ url: l.url, kind: l.kind, title: l.title ?? null, siteName: l.siteName ?? null }),
+        data: { url: l.url },
+        occurredAt: l.publishedAt,
+        authorId: ctx.authorId ?? null,
+        origin: ctx.origin,
+      },
+      q,
+    );
+    n++;
+  }
+  return n;
 }

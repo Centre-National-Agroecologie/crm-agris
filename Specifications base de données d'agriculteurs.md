@@ -81,7 +81,11 @@ Tous les liens entre structures, conseiller et agriculteurs doivent pouvoir êtr
 
 ## Synchronisation hubspot
 
-* Nous utilisons hubspot en interne. Il faut pouvoir cocher dans l’outil quand on est ok pour que telle adresse soit dans hubspot (et par extension dans notre newsletter)
+* Nous utilisons hubspot en interne. La fiche d’une personne affiche les données présentes dans hubspot (nom, email, téléphone, adresse : rue, code postal, commune, pays), trouvées par une recherche sur le nom et le prénom. L’utilisateur peut choisir de reprendre ces valeurs de hubspot pour mettre à jour la fiche (l’adresse se reprend d’un bloc).
+* Si la personne n’existe pas dans hubspot, l’utilisateur peut y créer le contact à partir de la fiche du CRM.
+* Quand la fiche d’une personne est modifiée dans le CRM et que la fiche hubspot n’a pas les mêmes infos, on propose à l’utilisateur de compléter la fiche hubspot.
+* Les imports via le MCP ne modifient rien dans hubspot : les mises à jour se font à la main, depuis la fiche du CRM.
+* La fiche hubspot conserve le lien vers la fiche du CRM, pour la retrouver facilement.
 
 ## Dédoublonnage
 

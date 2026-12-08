@@ -14,6 +14,9 @@
  */
 import { relations, sql } from "drizzle-orm";
 import { geoPrecisions } from "../lib/geo-rules";
+import { interactionKinds } from "../lib/history-kinds";
+
+export { interactionKinds };
 import {
   bigint,
   boolean,
@@ -170,6 +173,8 @@ export const farms = mysqlTable(
     sourcePersonId: fk("source_person_id").references((): AnyMySqlColumn => persons.id, { onDelete: "set null" }),
     status: mysqlEnum("status", contactStatus).notNull().default("active"),
     statusReason: varchar("status_reason", { length: 500 }),
+    /** Procédure de contact : comment joindre la ferme ou la personne (passer par…, horaires, canal préféré) */
+    contactProcedure: text("contact_procedure"),
     /** Si la ferme a été fusionnée dans une autre, id de la ferme conservée */
     mergedIntoId: fk("merged_into_id"),
     createdBy: fk("created_by").references(() => users.id, { onDelete: "set null" }),
@@ -199,6 +204,8 @@ const linkColumns = () => ({
   siteName: varchar("site_name", { length: 255 }),
   faviconUrl: varchar("favicon_url", { length: 2048 }),
   previewFetchedAt: datetime("preview_fetched_at"),
+  /** Date de création / publication de la page (lue avec l'aperçu) */
+  publishedAt: datetime("published_at"),
   createdAt: createdAt(),
 });
 
@@ -233,6 +240,7 @@ export const persons = mysqlTable(
     /** Agriculteur : renseigné à la main, pas déduit des fermes (un conseiller GIEE peut être contact d'une ferme) ; on peut être les deux */
     isFarmer: boolean("is_farmer").notNull().default(false),
     /** Localisation de la personne (utile pour les conseillers sans ferme : carte des conseillers) */
+    address: varchar("address", { length: 500 }),
     city: varchar("city", { length: 255 }),
     postalCode: varchar("postal_code", { length: 10 }),
     department: varchar("department", { length: 3 }),
@@ -245,8 +253,9 @@ export const persons = mysqlTable(
     reviewNote: varchar("review_note", { length: 500 }),
     status: mysqlEnum("status", contactStatus).notNull().default("active"),
     statusReason: varchar("status_reason", { length: 500 }),
-    /** Accord pour que ce contact soit synchronisé dans HubSpot (et donc la newsletter) */
-    hubspotOptIn: boolean("hubspot_opt_in").notNull().default(false),
+    /** Procédure de contact : comment joindre la ferme ou la personne (passer par…, horaires, canal préféré) */
+    contactProcedure: text("contact_procedure"),
+    /** Contact HubSpot rapproché à la main depuis la fiche (voir hubspot.ts) */
     hubspotContactId: varchar("hubspot_contact_id", { length: 64 }),
     hubspotSyncedAt: timestamp("hubspot_synced_at"),
     createdBy: fk("created_by").references(() => users.id, { onDelete: "set null" }),
@@ -435,17 +444,14 @@ export const projectPersons = mysqlTable(
 // ---------------------------------------------------------------------------
 
 export const historyKinds = [
-  "note", // ajout manuel
-  "call",
-  "email",
-  "meeting",
-  "visit",
+  ...interactionKinds,
   "created",
   "updated",
   "status_changed",
   "merged",
   "imported",
   "deleted", // suppression d'une fiche liée (noté sur les fiches qui lui étaient liées)
+  "publication", // page d'un lien ajouté (vidéo, page Triple Performance…), datée de sa création
 ] as const;
 
 export const historyEvents = mysqlTable(

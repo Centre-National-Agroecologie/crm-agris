@@ -32,6 +32,7 @@ const ROWS: { label: string; fields: (keyof FarmDetail)[]; show?: (f: FarmDetail
   { label: "Email de la ferme", fields: ["email"] },
   { label: "Téléphone de la ferme", fields: ["phone"], show: (f) => formatPhone(f.phone) },
   { label: "À vérifier", fields: ["reviewNote"] },
+  { label: "Procédure de contact", fields: ["contactProcedure"] },
   { label: "Statut", fields: ["status", "statusReason"], show: (f) => (f.status === "active" ? "actif" : `ne plus solliciter${f.statusReason ? ` (${f.statusReason})` : ""}`) },
 ];
 
@@ -135,7 +136,7 @@ function PairCard({ pair, onDone }: { pair: Pair; onDone: (message?: { text: str
         </tbody>
       </table>
       <p className="muted">
-        {ROWS.length - differing.length} champ(s) identique(s) masqué(s). Contacts, conseillers, tags, structures, liens, projets et historique des deux fiches
+        {ROWS.length - differing.length} champ(s) identique(s) masqué(s). Contacts, personnes relais, tags, structures, liens, projets et historique des deux fiches
         sont réunis. Un agriculteur présent sur les deux fiches (même nom et prénom, sans email ni téléphone différents) n'aura plus qu'une fiche.
       </p>
       <div className="inline-form">

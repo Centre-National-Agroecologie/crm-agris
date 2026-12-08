@@ -27,7 +27,7 @@ import { DEFAULT_COUNTRY, isFrance } from "./countries";
 import { countryField } from "./country-field";
 export { countryField };
 import { bboxSchema } from "./bbox";
-import { refreshMissingPreviews, withPreviews } from "./link-preview";
+import { recordLinkPublications, refreshMissingPreviews, withPreviews } from "./link-preview";
 import { geoPrecisions } from "./geo-rules";
 import { completeLocation } from "./geocode";
 import { syncFarmContactsLocation, syncPersonLocations } from "./person-location";
@@ -49,6 +49,12 @@ export const farmSearchSchema = z.object({
   advisorId: z.coerce.number().int().optional(),
   /** La ferme participe à l'un de ces projets */
   projectIds: z.array(z.coerce.number().int()).default([]),
+  /** La ferme a au moins un lien de l'un de ces types (triple_performance, video…) */
+  linkKinds: z.array(z.enum(linkKinds)).default([]),
+  /** La ferme a un lien dont l'URL contient ce texte */
+  linkUrl: z.string().trim().optional(),
+  /** Renvoyer aussi les liens de chaque ferme (URL, type, titre) */
+  withLinks: z.coerce.boolean().default(false),
   /** Ferme localisée dans cette zone de la carte (sud,ouest,nord,est) */
   bbox: bboxSchema.optional(),
   includeInactive: z.coerce.boolean().default(false),
@@ -111,6 +117,12 @@ function buildWhere(f: z.output<typeof farmSearchSchema>): SQL | undefined {
   if (f.advisorId) {
     conds.push(inArray(farms.id, db.select({ id: advisorFarms.farmId }).from(advisorFarms).where(eq(advisorFarms.advisorId, f.advisorId))));
   }
+  if (f.linkKinds.length) {
+    conds.push(inArray(farms.id, db.select({ id: farmLinks.farmId }).from(farmLinks).where(inArray(farmLinks.kind, f.linkKinds))));
+  }
+  if (f.linkUrl) {
+    conds.push(inArray(farms.id, db.select({ id: farmLinks.farmId }).from(farmLinks).where(like(farmLinks.url, `%${f.linkUrl}%`))));
+  }
   const missingConds: SQL[] = [];
   for (const m of f.missing) {
     const contactsWith = (col: typeof persons.phone | typeof persons.email) =>
@@ -159,7 +171,7 @@ export async function searchFarms(input: FarmSearch) {
     .offset(f.offset);
 
   const ids = rows.map((r) => r.id);
-  const [contactRows, tagRows, [{ total } = { total: 0 }]] = await Promise.all([
+  const [contactRows, tagRows, projectRows, linkRows, [{ total } = { total: 0 }]] = await Promise.all([
     ids.length
       ? db
           .select({ farmId: farmContacts.farmId, firstName: persons.firstName, lastName: persons.lastName, isPrimary: farmContacts.isPrimary })
@@ -174,6 +186,21 @@ export async function searchFarms(input: FarmSearch) {
           .innerJoin(tags, eq(tags.id, farmTags.tagId))
           .where(inArray(farmTags.farmId, ids))
           .orderBy(asc(tags.name))
+      : [],
+    ids.length
+      ? db
+          .select({ farmId: projectFarms.farmId, id: projects.id, name: projects.name, note: projectFarms.note })
+          .from(projectFarms)
+          .innerJoin(projects, eq(projects.id, projectFarms.projectId))
+          .where(inArray(projectFarms.farmId, ids))
+          .orderBy(asc(projects.name))
+      : [],
+    ids.length && f.withLinks
+      ? db
+          .select({ farmId: farmLinks.farmId, id: farmLinks.id, url: farmLinks.url, kind: farmLinks.kind, title: farmLinks.title })
+          .from(farmLinks)
+          .where(inArray(farmLinks.farmId, ids))
+          .orderBy(asc(farmLinks.id))
       : [],
     db.select({ total: sql<number>`count(*)` }).from(farms).where(where),
   ]);
@@ -200,6 +227,8 @@ export async function searchFarms(input: FarmSearch) {
     ateliers: tagRows.filter((t) => t.farmId === r.id && t.category === "atelier").map((t) => t.name),
     /** Tous les tags (ateliers, cultures, leviers…), pour l'affichage en cartes et le filtrage par clic */
     tags: tagRows.filter((t) => t.farmId === r.id).map(({ id, name, category }) => ({ id, name, category })),
+    projects: projectRows.filter((p) => p.farmId === r.id).map(({ id, name, note }) => ({ id, name, note })),
+    ...(f.withLinks ? { links: linkRows.filter((l) => l.farmId === r.id).map(({ id, url, kind, title }) => ({ id, url, kind, title })) } : {}),
   }));
 
   return { items, total: Number(total), nextOffset: f.offset + rows.length < Number(total) ? f.offset + rows.length : null };
@@ -433,6 +462,7 @@ export async function createFarm(input: FarmCreate, ctx: { authorId: number | nu
       await tx.insert(farmTags).values({ farmId, tagId: await upsertTag(t, tx) }).onDuplicateKeyUpdate({ set: { farmId } });
     }
     if (links.length) await tx.insert(farmLinks).values(links.map((l) => ({ ...l, farmId })));
+    await recordLinkPublications({ type: "farm", id: farmId }, links, ctx, tx);
     if (data.structureIds.length) await tx.insert(farmStructures).values(data.structureIds.map((structureId) => ({ farmId, structureId })));
     for (const p of data.projects) {
       await tx.insert(projectFarms).values({ farmId, projectId: await findOrCreateProject(p, tx) }).onDuplicateKeyUpdate({ set: { farmId } });
@@ -517,6 +547,8 @@ export const farmUpdateSchema = farmCreateSchema
     geoPrecision: z.enum(geoPrecisions).nullable().optional(),
     status: z.enum(["active", "do_not_contact"]).optional(),
     statusReason: z.string().optional(),
+    /** Procédure de contact (texte libre) ; chaîne vide pour l'effacer */
+    contactProcedure: z.string().optional(),
     /** Motif de vérification ; chaîne vide pour indiquer que la fiche est vérifiée */
     reviewNote: z.string().optional(),
     addTags: farmCreateSchema.shape.tags.optional(),
@@ -525,6 +557,8 @@ export const farmUpdateSchema = farmCreateSchema
     removeLinkIds: z.array(z.number().int()).optional(),
     addProjects: farmCreateSchema.shape.projects.optional(),
     removeProjectIds: z.array(z.number().int()).optional(),
+    /** Commentaire sur la participation de la ferme à un projet (chaîne vide pour l'effacer) */
+    projectNotes: z.array(z.object({ projectId: z.number().int(), note: z.string().max(500) })).optional(),
     /** Structures existantes (ids) ou à créer (nom + type) */
     addStructures: z.array(structureRef).optional(),
     removeStructureIds: z.array(z.number().int()).optional(),
@@ -532,7 +566,7 @@ export const farmUpdateSchema = farmCreateSchema
 export type FarmUpdate = z.input<typeof farmUpdateSchema>;
 
 export async function updateFarm(id: number, input: FarmUpdate, ctx: { authorId: number | null; origin?: string; note?: string }) {
-  const { addTags, removeTagIds, addLinks, removeLinkIds, addProjects, removeProjectIds, addStructures, removeStructureIds, ...fields } = farmUpdateSchema.parse(input);
+  const { addTags, removeTagIds, addLinks, removeLinkIds, addProjects, removeProjectIds, projectNotes, addStructures, removeStructureIds, ...fields } = farmUpdateSchema.parse(input);
   const [current] = await db.select().from(farms).where(eq(farms.id, id));
   const country = fields.country ?? current?.country ?? DEFAULT_COUNTRY;
   const values = {
@@ -559,6 +593,7 @@ export async function updateFarm(id: number, input: FarmUpdate, ctx: { authorId:
       await tx.insert(farmTags).values({ farmId: id, tagId }).onDuplicateKeyUpdate({ set: { farmId: id } });
     }
     if (newLinks.length) await tx.insert(farmLinks).values(newLinks.map((l) => ({ ...l, farmId: id })));
+    await recordLinkPublications({ type: "farm", id }, newLinks, ctx, tx);
     for (const p of addProjects ?? []) {
       await tx.insert(projectFarms).values({ farmId: id, projectId: await findOrCreateProject(p, tx) }).onDuplicateKeyUpdate({ set: { farmId: id } });
     }
@@ -569,6 +604,16 @@ export async function updateFarm(id: number, input: FarmUpdate, ctx: { authorId:
       : [];
     if (removedLinks.length) await tx.delete(farmLinks).where(and(eq(farmLinks.farmId, id), inArray(farmLinks.id, removeLinkIds!)));
     if (removeProjectIds?.length) await tx.delete(projectFarms).where(and(eq(projectFarms.farmId, id), inArray(projectFarms.projectId, removeProjectIds)));
+    // Commentaires par projet : seuls ceux qui changent sont enregistrés et tracés
+    const changedProjectNotes: { projectId: number; from: string | null; to: string | null }[] = [];
+    for (const { projectId, note } of projectNotes ?? []) {
+      const [link] = await tx.select({ note: projectFarms.note }).from(projectFarms).where(and(eq(projectFarms.farmId, id), eq(projectFarms.projectId, projectId)));
+      if (!link) throw new Error(`La ferme #${id} n'est pas dans le projet #${projectId}`);
+      const to = note.trim() || null;
+      if (to === link.note) continue;
+      await tx.update(projectFarms).set({ note: to }).where(and(eq(projectFarms.farmId, id), eq(projectFarms.projectId, projectId)));
+      changedProjectNotes.push({ projectId, from: link.note, to });
+    }
     const addedStructureIds: number[] = [];
     for (const st of addStructures ?? []) {
       const structureId = await findOrCreateStructure(st, tx);
@@ -576,12 +621,16 @@ export async function updateFarm(id: number, input: FarmUpdate, ctx: { authorId:
       await tx.insert(farmStructures).values({ farmId: id, structureId }).onDuplicateKeyUpdate({ set: { farmId: id } });
     }
     if (removeStructureIds?.length) await tx.delete(farmStructures).where(and(eq(farmStructures.farmId, id), inArray(farmStructures.structureId, removeStructureIds)));
-    const relationsChanged = [addedTagIds, removeTagIds, addLinks, removedLinks, addProjects, removeProjectIds, addedStructureIds, removeStructureIds].some((l) => l?.length);
+    const relationsChanged = [addedTagIds, removeTagIds, addLinks, removedLinks, addProjects, removeProjectIds, changedProjectNotes, addedStructureIds, removeStructureIds].some((l) => l?.length);
     if (Object.keys(changes).length || relationsChanged) {
       await recordEvent(
         {
-          // L'événement apparaît aussi dans l'historique des structures rattachées ou détachées
-          subjects: [{ type: "farm", id }, ...[...addedStructureIds, ...(removeStructureIds ?? [])].map((sid) => ({ type: "structure" as const, id: sid }))],
+          // L'événement apparaît aussi dans l'historique des structures rattachées ou détachées, et des projets commentés
+          subjects: [
+            { type: "farm", id },
+            ...[...addedStructureIds, ...(removeStructureIds ?? [])].map((sid) => ({ type: "structure" as const, id: sid })),
+            ...changedProjectNotes.map((n) => ({ type: "project" as const, id: n.projectId })),
+          ],
           kind: changes.status ? "status_changed" : "updated",
           text: ctx.note ?? null,
           data: {
@@ -592,6 +641,7 @@ export async function updateFarm(id: number, input: FarmUpdate, ctx: { authorId:
             removedLinks,
             addedProjects: addProjects ?? [],
             removedProjectIds: removeProjectIds ?? [],
+            ...(changedProjectNotes.length ? { projectNotes: changedProjectNotes } : {}),
             addedStructureIds,
             removedStructureIds: removeStructureIds ?? [],
           },

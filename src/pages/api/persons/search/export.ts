@@ -14,7 +14,7 @@ export const GET: APIRoute = async ({ url }) => {
     { header: "ID", width: 8, value: (a) => a.id },
     { header: "Prénom", value: (a) => a.firstName },
     { header: "Nom", value: (a) => a.lastName },
-    { header: "Rôles", width: 22, value: (a) => [a.isAdvisor && "conseiller", a.isFarmer && "agriculteur"].filter(Boolean).join(", ") },
+    { header: "Rôles", width: 22, value: (a) => [a.isAdvisor && "personne relais", a.isFarmer && "agriculteur"].filter(Boolean).join(", ") },
     { header: "Email", width: 30, value: (a) => a.email },
     { header: "Téléphone", width: 18, value: (a) => formatPhone(a.phone) },
     { header: "Structures", width: 35, value: (a) => a.structures.map((s) => s.name).join(", ") },

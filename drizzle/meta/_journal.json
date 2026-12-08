@@ -134,6 +134,41 @@
       "when": 1796647789468,
       "tag": "0018_apercus_entites_html",
       "breakpoints": true
+    },
+    {
+      "idx": 19,
+      "version": "5",
+      "when": 1796718289560,
+      "tag": "0019_contact_procedure",
+      "breakpoints": true
+    },
+    {
+      "idx": 20,
+      "version": "5",
+      "when": 1796718638735,
+      "tag": "0020_elevages_triple_performance",
+      "breakpoints": true
+    },
+    {
+      "idx": 21,
+      "version": "5",
+      "when": 1796720869714,
+      "tag": "0021_liens_date_publication",
+      "breakpoints": true
+    },
+    {
+      "idx": 22,
+      "version": "5",
+      "when": 1796724055660,
+      "tag": "0022_suppression_accord_hubspot",
+      "breakpoints": true
+    },
+    {
+      "idx": 23,
+      "version": "5",
+      "when": 1796725654572,
+      "tag": "0023_adresse_personnes",
+      "breakpoints": true
     }
   ]
 }

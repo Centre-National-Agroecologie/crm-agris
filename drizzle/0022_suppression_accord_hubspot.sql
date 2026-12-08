@@ -1,0 +1,1 @@
+ALTER TABLE `persons` DROP COLUMN `hubspot_opt_in`;

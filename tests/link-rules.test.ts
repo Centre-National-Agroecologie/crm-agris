@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { cleanText, decodeEntities, detectLinkKind, displayDomain, isPrivateAddress, needsPreview, parseLinkPreview } from "../src/lib/link-rules";
+import { cleanText, decodeEntities, detectLinkKind, displayDomain, isPrivateAddress, needsPreview, parseLinkPreview, parsePublishedDate, publicationText, tripleperformanceTitle } from "../src/lib/link-rules";
 
 describe("liens des fermes", () => {
   test("type déduit de l'URL", () => {
@@ -24,6 +24,7 @@ describe("liens des fermes", () => {
       imageUrl: "https://wiki.exemple.fr/images/a.jpg",
       siteName: null,
       faviconUrl: "https://wiki.exemple.fr/icon.png",
+      publishedAt: null,
     });
     const og = `<meta property="og:title" content="Titre OG"><meta content="Desc OG" property="og:description"><meta property="og:site_name" content="Site"><title>Autre</title>`;
     const p = parseLinkPreview(og, "https://site.fr/x");
@@ -57,4 +58,32 @@ test("aperçus : entités encodées deux fois (LinkedIn) et entités nommées", 
   expect(parseLinkPreview(html, "https://fr.linkedin.com/in/x").description).toBe("agriculteur dans l'Yonne — BILLECO…");
   expect(cleanText("É&Eacute;l&eacute;vage&nbsp;bio", 100)).toBe("ÉÉlévage bio");
   expect(decodeEntities("&inconnue;")).toBe("&inconnue;");
+});
+
+describe("date de création des pages liées", () => {
+  test("métadonnées d'article, microdonnées YouTube, JSON-LD", () => {
+    expect(parseLinkPreview(`<meta property="article:published_time" content="2022-05-10T08:00:00+02:00">`, "https://site.fr").publishedAt?.toISOString()).toBe("2022-05-10T06:00:00.000Z");
+    const yt = `<html><head></head><body>${"x".repeat(400_000)}<meta itemprop="datePublished" content="2023-09-03T11:00:30-07:00"></body></html>`;
+    expect(parsePublishedDate(yt)?.toISOString()).toBe("2023-09-03T18:00:30.000Z");
+    expect(parsePublishedDate(`<script type="application/ld+json">{"@type":"Article","datePublished": "2021-01-15"}</script>`)?.toISOString()).toBe("2021-01-15T00:00:00.000Z");
+  });
+
+  test("date absente, invalide ou future ignorée", () => {
+    expect(parsePublishedDate("<html></html>")).toBeNull();
+    expect(parsePublishedDate(`{"datePublished":"bientôt"}`)).toBeNull();
+    expect(parsePublishedDate(`{"datePublished":"2999-01-01"}`)).toBeNull();
+  });
+
+  test("titre d'une page Triple Performance", () => {
+    expect(tripleperformanceTitle("https://wiki.tripleperformance.fr/wiki/EARL_Besnard")).toBe("EARL Besnard");
+    expect(tripleperformanceTitle("https://wiki.tripleperformance.fr/wiki/Mise_en_place_de_vente_directe_d%27%C5%93ufs_bio")).toBe("Mise en place de vente directe d'œufs bio");
+    expect(tripleperformanceTitle("https://wiki.tripleperformance.fr/index.php?title=Haies&action=history")).toBe("Haies");
+    expect(tripleperformanceTitle("https://www.youtube.com/watch?v=abc")).toBeNull();
+  });
+
+  test("texte de l'événement Publication", () => {
+    expect(publicationText({ url: "https://wiki.tripleperformance.fr/wiki/X", kind: "triple_performance", title: "EARL Besnard", siteName: null })).toBe("Page Triple Performance créée : « EARL Besnard »");
+    expect(publicationText({ url: "https://youtu.be/a", kind: "video", title: "Semis direct", siteName: "YouTube" })).toBe("Vidéo publiée sur YouTube : « Semis direct »");
+    expect(publicationText({ url: "https://www.ferme.fr/blog", kind: "other", title: null, siteName: null })).toBe("Page publiée sur ferme.fr : https://www.ferme.fr/blog");
+  });
 });

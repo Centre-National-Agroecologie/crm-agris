@@ -2,7 +2,7 @@ import type { APIRoute } from "astro";
 import { createFarm, searchFarms } from "@/lib/farms";
 import { errorResponse, searchParamsToObject } from "@/lib/http";
 
-export const ARRAY_PARAMS = ["tagIds", "departments", "countries", "missing", "projectIds"];
+export const ARRAY_PARAMS = ["tagIds", "departments", "countries", "missing", "projectIds", "linkKinds"];
 
 export const GET: APIRoute = async ({ url }) => {
   try {

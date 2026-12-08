@@ -95,7 +95,7 @@ export default function StructureSheet({ initial, typeLabels }: { initial: Struc
                   <tr key={p.id}>
                     <td>
                       <a href={`/personnes/${p.id}`}>{fullName(p)}</a>
-                      {p.isAdvisor && <span className="muted"> · conseiller</span>}
+                      {p.isAdvisor && <span className="muted"> · personne relais</span>}
                       {p.jobTitle && <span className="muted"> · {p.jobTitle}</span>}
                       {p.status !== "active" && <span className="badge-danger"> · ne plus solliciter</span>}
                     </td>

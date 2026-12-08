@@ -138,7 +138,7 @@ export default function FarmSheet({ initial }: { initial: Farm }) {
               <Editable value={farm.email} type="email" placeholder="email" onSave={field("email")} />
             </p>
 
-            <h4>Conseillers en lien</h4>
+            <h4>Personnes relais</h4>
             <div>
               {farm.advisors.map(({ advisor: a }) => (
                 <Chip key={a.id} href={`/personnes/${a.id}`} onRemove={() => removePerson("advisor", a.id, fullName(a))}>
@@ -146,7 +146,7 @@ export default function FarmSheet({ initial }: { initial: Farm }) {
                 </Chip>
               ))}
             </div>
-            <AddPerson placeholder="+ Ajouter un conseiller" onAdd={addPerson("advisor")} />
+            <AddPerson placeholder="+ Ajouter une personne relais" onAdd={addPerson("advisor")} />
 
             <h4>Structures</h4>
             <div>
@@ -235,7 +235,10 @@ export default function FarmSheet({ initial }: { initial: Farm }) {
                 ))}
                 <Autocomplete<Named>
                   placeholder="+ ajouter"
-                  search={(q) => searchJson(`/api/tags?category=${cat}&q=${encodeURIComponent(q)}`)}
+                  minChars={0}
+                  search={(q) =>
+                    searchJson<Named[]>(`/api/tags?category=${cat}&q=${encodeURIComponent(q)}`).then((r) => r.filter((t) => !tagsOf(cat).some((x) => x.id === t.id)))
+                  }
                   label={(t) => t.name}
                   onPick={(t) => patch({ addTags: [t.id] })}
                   onCreate={(name) => patch({ addTags: [{ category: cat, name }] })}
@@ -263,16 +266,24 @@ export default function FarmSheet({ initial }: { initial: Farm }) {
             <LinksEditor links={farm.links} onAdd={(url) => patch({ addLinks: [{ url }] })} onRemove={(id) => patch({ removeLinkIds: [id] })} />
 
             <h4>Projets</h4>
-            <div>
-              {farm.projects.map(({ project: p }) => (
-                <Chip key={p.id} href={`/projets/${p.id}`} onRemove={() => patch({ removeProjectIds: [p.id] })}>
-                  {p.name}
-                </Chip>
-              ))}
-            </div>
+            {farm.projects.length > 0 && (
+              <ul className="project-rows">
+                {farm.projects.map(({ project: p, note }) => (
+                  <li key={p.id}>
+                    <Chip href={`/projets/${p.id}`} onRemove={() => patch({ removeProjectIds: [p.id] })}>
+                      {p.name}
+                    </Chip>
+                    <Editable value={note} placeholder="Ajouter un commentaire…" onSave={(v) => patch({ projectNotes: [{ projectId: p.id, note: v }] })} />
+                  </li>
+                ))}
+              </ul>
+            )}
             <Autocomplete<Named>
               placeholder="+ Ajouter à un projet"
-              search={(q) => searchJson(`/api/projects?q=${encodeURIComponent(q)}`)}
+              minChars={0}
+              search={(q) =>
+                searchJson<Named[]>(`/api/projects?limit=500&q=${encodeURIComponent(q)}`).then((r) => r.filter((p) => !farm.projects.some(({ project }) => project.id === p.id)))
+              }
               label={(p) => p.name}
               onPick={(p) => patch({ addProjects: [p.id] })}
               onCreate={(name) => patch({ addProjects: [name] })}
@@ -287,10 +298,11 @@ export default function FarmSheet({ initial }: { initial: Farm }) {
           {farm.lat != null && farm.lng != null && <FarmMap farms={[{ id: farm.id, name: farm.name, lat: farm.lat, lng: farm.lng }]} height={300} />}
           <StatusPanel
             status={farm.status}
+            contactProcedure={farm.contactProcedure}
             hasReviewNote={!!farm.reviewNote}
             what="cette ferme"
             onPatch={patch}
-            deleteWarning="La fiche, ses tags, liens, projets et son historique propre seront effacés. Les personnes (contacts, conseillers) sont conservées et la suppression est notée dans leur historique."
+            deleteWarning="La fiche, ses tags, liens, projets et son historique propre seront effacés. Les personnes (contacts, personnes relais) sont conservées et la suppression est notée dans leur historique."
             onDelete={async (note) => {
               await api(`/api/farms/${farm.id}`, "DELETE", { note });
               location.href = "/fermes";

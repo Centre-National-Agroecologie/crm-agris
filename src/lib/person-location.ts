@@ -14,7 +14,7 @@ import { locate } from "./geocode";
 export async function syncPersonLocations(personIds: number[], q: Executor = db) {
   for (const id of new Set(personIds)) {
     const [p] = await q
-      .select({ lat: persons.lat, lng: persons.lng, geoPrecision: persons.geoPrecision, postalCode: persons.postalCode, city: persons.city, department: persons.department, country: persons.country, region: persons.region })
+      .select({ lat: persons.lat, lng: persons.lng, geoPrecision: persons.geoPrecision, address: persons.address, postalCode: persons.postalCode, city: persons.city, department: persons.department, country: persons.country, region: persons.region })
       .from(persons)
       .where(eq(persons.id, id));
     if (!p || !inheritsFarmLocation(p)) continue;
@@ -27,8 +27,8 @@ export async function syncPersonLocations(personIds: number[], q: Executor = db)
       .orderBy(desc(farmContacts.isPrimary), asc(farms.id))
       .limit(1);
     if (farm) {
-      // Sans commune ni code postal propres, la personne est dans le pays de sa ferme
-      const ownPlace = p.city || p.postalCode;
+      // Sans adresse, commune ni code postal propres, la personne est dans le pays de sa ferme
+      const ownPlace = p.address || p.city || p.postalCode;
       const country = !ownPlace && p.country !== farm.country ? { country: farm.country, department: farm.country === "FR" ? p.department : null } : {};
       if (p.lat !== farm.lat || p.lng !== farm.lng || p.geoPrecision !== "ferme" || Object.keys(country).length) {
         await q.update(persons).set({ lat: farm.lat, lng: farm.lng, geoPrecision: "ferme", ...country }).where(eq(persons.id, id));

@@ -147,6 +147,8 @@ Fait dans l'initialisation :
 - [x] Pages de recherche (fermes, personnes, structures, projets) au même format : critères à gauche, recherche plein texte au-dessus des résultats en cartes, carte (fermes, personnes), export Excel des résultats et bouton de création en haut à droite ; sur mobile, seulement la recherche et les résultats
 - [x] Fiche ferme modifiable sur place (champs, parc matériel en texte libre — un matériel par ligne, marque et modèle —, contacts, conseillers, structures, tags, liens, projets, statut, « à vérifier »), historique
 - [x] Liens des fermes et des personnes en cartes (aperçu OpenGraph : titre, illustration, description, favicon), aperçus mis en cache (`bun run links:preview` pour les manquants) ; la première illustration s'affiche en haut à droite de la fiche (pas sur mobile)
+- [x] Date de création des pages liées (vidéo, page Triple Performance, article) : entrée « Publication » datée dans l'historique d'interaction (`bun run links:dates [--dry-run]` pour les liens existants ; YouTube limite les lectures, relancer pour les vidéos restantes)
+- [x] Projets des fermes Triple Performance réalignés sur l'attribut du wiki « A été créé dans le cadre du projet » (`bun run tp:projects [--dry-run]`, projets manquants créés, projets absents du wiki comme AF4EU conservés)
 - [x] Personnes (menu « Personnes », ex-« Conseillers ») : recherche multicritère (texte libre aussi dans la fonction, la présentation, les notes et l'historique, extrait affiché) avec filtre de rôle (conseillers, agriculteurs), thématiques, structures, départements, « fermes ayant… » (suivies ou dont la personne est contact), en liste et carte, avec nombre de fermes et dernière interaction ; `/conseillers` redirige vers `/personnes?role=advisor`
 - [x] Fiche personne (agriculteur/conseiller) modifiable : coordonnées, localisation, structures, thématiques, fermes connues et carte, ajout d'une ferme depuis la fiche, liens (page Triple Performance…), projets, statut, historique ; sans adresse propre, la personne est placée au point de sa ferme (précision « ferme »)
 - [x] Structures : liste, création, fiche modifiable ; liens personnes/fermes éditables depuis chaque fiche
@@ -160,6 +162,7 @@ Fait dans l'initialisation :
 
 À faire :
 
-- [ ] Synchronisation HubSpot des contacts `hubspot_opt_in`
+- [x] HubSpot depuis la fiche personne (bloc Coordonnées) : contacts de même nom et prénom (ou même email), reprise du nom, de l'email, du téléphone ou de l'adresse (rue, code postal, commune, pays, repris d'un bloc) dans la fiche, ou mise à jour du contact HubSpot ; création du contact HubSpot à partir de la fiche ; le CRM garde l'identifiant du contact lié ; rien d'automatique (ni import, ni MCP)
+- [ ] Lien vers la fiche du CRM dans HubSpot (plus de propriété personnalisée disponible dans le compte HubSpot : écrit seulement si `crm_agris_url` existe)
 - [ ] Liste des agriculteurs (personnes non conseillers) : pour l'instant accessibles via les fiches fermes
 - [ ] Tests d'intégration (base MySQL de test)

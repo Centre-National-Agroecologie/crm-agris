@@ -48,7 +48,7 @@ const CONFIGS: Record<CreateKind, Config> = {
     ],
     similar: (q) =>
       searchJson<{ id: number; firstName: string | null; lastName: string; email: string | null; isAdvisor: boolean; isFarmer: boolean }[]>(`/api/persons?q=${encodeURIComponent(q)}`).then((rows) =>
-        rows.slice(0, 6).map((p) => ({ id: p.id, label: join(p.firstName, p.lastName), detail: join(p.isAdvisor ? "conseiller" : null, p.isFarmer ? "agriculteur" : null, p.email), href: `/personnes/${p.id}` })),
+        rows.slice(0, 6).map((p) => ({ id: p.id, label: join(p.firstName, p.lastName), detail: join(p.isAdvisor ? "personne relais" : null, p.isFarmer ? "agriculteur" : null, p.email), href: `/personnes/${p.id}` })),
       ),
     // Rôle coché d'après la recherche d'où l'on vient (sinon, à cocher sur la fiche)
     create: (v, _source, roles = []) =>
@@ -113,7 +113,7 @@ export default function CreateSheet({ kind, source, roles }: { kind: CreateKind;
     <div className="farm-sheet">
       <form className="sheet-header create-header" onSubmit={submit}>
         <span className="pill create-pill">
-          {kind === "person" && roles?.length === 1 ? (roles[0] === "advisor" ? "Nouveau conseiller" : "Nouvel agriculteur") : config.title}
+          {kind === "person" && roles?.length === 1 ? (roles[0] === "advisor" ? "Nouvelle personne relais" : "Nouvel agriculteur") : config.title}
         </span>
         <div className="create-fields">
           {config.fields.map((f, i) => (

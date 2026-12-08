@@ -1,5 +1,5 @@
 /**
- * Données de référence initiales (idempotent) : ateliers OTEX, élevages courants, types de sol.
+ * Données de référence initiales (idempotent) : ateliers OTEX, élevages (Triple Performance), types de sol.
  * Les cultures et leviers seront importés depuis Triple Performance (voir README, feuille de route).
  */
 import { db, pool } from "../src/db";
@@ -23,7 +23,26 @@ const REFERENCE: Record<TagCategory, string[]> = {
     "Polyélevage",
     "Polyculture-élevage",
   ],
-  elevage: ["Vaches laitières", "Vaches allaitantes", "Brebis laitières", "Brebis allaitantes", "Chèvres", "Porcs", "Volailles de chair", "Poules pondeuses", "Équins", "Apiculture"],
+  // Thématiques de la page « Élevage » de Triple Performance (https://wiki.tripleperformance.fr/wiki/Élevage),
+  // l'aviculture étant distinguée entre chair et oeufs ; les génériques servent quand le type n'est pas encore connu
+  elevage: [
+    "Aviculture",
+    "Aviculture (chair)",
+    "Aviculture (oeufs)",
+    "Canards",
+    "Cuniculture",
+    "Polyculture élevage",
+    "Production fourragère",
+    "Élevage bovin",
+    "Élevage bovin lait",
+    "Élevage bovin viande",
+    "Élevage caprin",
+    "Élevage ovin",
+    "Élevage ovin lait",
+    "Élevage ovin viande",
+    "Élevage porcin",
+    "Élevage équin",
+  ],
   sol: ["Argileux", "Limoneux", "Sableux", "Argilo-calcaire", "Limono-argileux", "Hydromorphe", "Superficiel / caillouteux"],
   culture: [],
   levier: [],
@@ -33,7 +52,7 @@ const REFERENCE: Record<TagCategory, string[]> = {
 let n = 0;
 for (const [category, names] of Object.entries(REFERENCE) as [TagCategory, string[]][]) {
   for (const name of names) {
-    await db.insert(tags).values({ category, name, source: "manual" }).onDuplicateKeyUpdate({ set: { name } });
+    await db.insert(tags).values({ category, name, source: category === "elevage" ? "triple_performance" : "manual" }).onDuplicateKeyUpdate({ set: { name } });
     n++;
   }
 }

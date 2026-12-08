@@ -130,7 +130,8 @@ export async function dismissDuplicate(idA: number, idB: number, ctx: Ctx) {
     await recordEvent(
       {
         subjects: [{ type: "farm", id: a }, { type: "farm", id: b }],
-        kind: "note",
+        // Décision sur les fiches : historique de modification, pas une interaction
+        kind: "updated",
         text: `« ${name(a)} » et « ${name(b)} » sont deux fermes distinctes (pas de fusion)`,
         authorId: ctx.authorId,
         origin: ctx.origin,
@@ -140,7 +141,7 @@ export async function dismissDuplicate(idA: number, idB: number, ctx: Ctx) {
   });
 }
 
-export const MERGEABLE_FIELDS = ["name", "description", "address", "postalCode", "city", "department", "country", "region", "inseeCode", "lat", "lng", "sizeHa", "uth", "particularities", "equipment", "email", "phone", "reviewNote", "sourcePersonId", "status", "statusReason"] as const satisfies readonly (keyof Farm)[];
+export const MERGEABLE_FIELDS = ["name", "description", "address", "postalCode", "city", "department", "country", "region", "inseeCode", "lat", "lng", "sizeHa", "uth", "particularities", "equipment", "email", "phone", "reviewNote", "sourcePersonId", "status", "statusReason", "contactProcedure"] as const satisfies readonly (keyof Farm)[];
 export type MergeChoices = Partial<Record<(typeof MERGEABLE_FIELDS)[number], "keep" | "other">>;
 
 /**

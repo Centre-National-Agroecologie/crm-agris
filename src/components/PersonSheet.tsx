@@ -8,6 +8,7 @@ import { useState } from "react";
 import type { getPerson } from "@/lib/persons";
 import { formatPhone } from "@/lib/normalize";
 import FarmMap from "./FarmMap";
+import HubspotPanel from "./HubspotPanel";
 import { LinksEditor, SheetPhoto } from "./LinkCard";
 import { api, Autocomplete, Chip, Editable } from "./inputs";
 import { HistoryPanel, Icon, StatusPanel, fullName, searchJson } from "./shared";
@@ -68,7 +69,7 @@ export default function PersonSheet({ initial }: { initial: Person }) {
           <div className="roles">
             <span>
               <label className="check">
-                <input type="checkbox" checked={person.isAdvisor} onChange={(e) => patch({ isAdvisor: e.target.checked })} /> Conseiller
+                <input type="checkbox" checked={person.isAdvisor} onChange={(e) => patch({ isAdvisor: e.target.checked })} /> Personne relais
               </label>
               {/* Hors du <label> : cliquer sur la fonction ne doit pas décocher la case */}
               {person.isAdvisor && (
@@ -114,6 +115,10 @@ export default function PersonSheet({ initial }: { initial: Person }) {
               <Editable value={person.email} type="email" placeholder="—" onSave={field("email")} />
             </p>
             <p>
+              <span className="muted">Adresse : </span>
+              <Editable value={person.address} placeholder="—" onSave={field("address")} />
+            </p>
+            <p>
               <span className="muted">Localisation : </span>
               {[person.postalCode, person.city].filter(Boolean).join(" ") || <span className="muted">inconnue</span>}
               {person.department && <span className="muted"> ({person.department})</span>}
@@ -149,10 +154,7 @@ export default function PersonSheet({ initial }: { initial: Person }) {
                 })
               }
             />
-            <label className="check">
-              <input type="checkbox" checked={person.hubspotOptIn} onChange={(e) => patch({ hubspotOptIn: e.target.checked })} /> Accepte d'être dans HubSpot
-              (newsletter)
-            </label>
+            <HubspotPanel person={person} onChanged={reload} />
             <div>
               <label>Notes</label>
               <Editable value={person.notes} multiline placeholder="—" onSave={field("notes")} />
@@ -198,7 +200,7 @@ export default function PersonSheet({ initial }: { initial: Person }) {
             <h3>Fermes</h3>
             {(person.isAdvisor || person.advisedFarms.length > 0) && (
               <>
-                <h4>Suivies comme conseiller ({person.advisedFarms.length})</h4>
+                <h4>Suivies comme personne relais ({person.advisedFarms.length})</h4>
                 <ul>
                   {person.advisedFarms.map(({ farm: f }) => (
                     <li key={f.id}>
@@ -253,7 +255,10 @@ export default function PersonSheet({ initial }: { initial: Person }) {
             </div>
             <Autocomplete<Named>
               placeholder="+ Ajouter à un projet"
-              search={(q) => searchJson(`/api/projects?q=${encodeURIComponent(q)}`)}
+              minChars={0}
+              search={(q) =>
+                searchJson<Named[]>(`/api/projects?limit=500&q=${encodeURIComponent(q)}`).then((r) => r.filter((p) => !person.projects.some(({ project }) => project.id === p.id)))
+              }
               label={(p) => p.name}
               onPick={(p) => patch({ addProjects: [p.id] })}
               onCreate={(name) => patch({ addProjects: [name] })}
@@ -268,6 +273,7 @@ export default function PersonSheet({ initial }: { initial: Person }) {
           {mapPoints.some((p) => p.lat != null) && <FarmMap farms={mapPoints} height={300} />}
           <StatusPanel
             status={person.status}
+            contactProcedure={person.contactProcedure}
             hasReviewNote={!!person.reviewNote}
             what="cette personne"
             onPatch={patch}

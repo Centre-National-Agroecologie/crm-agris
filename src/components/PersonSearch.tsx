@@ -85,7 +85,7 @@ function PersonCard({
         <a className="result-title" href={`/personnes/${a.id}`}>
           {fullName(a)}
         </a>
-        {a.isAdvisor && <span className="pill role-advisor">conseiller</span>}
+        {a.isAdvisor && <span className="pill role-advisor">personne relais</span>}
         {a.isFarmer && <span className="pill role-farmer">agriculteur</span>}
         {a.status !== "active" && <span className="pill danger">ne plus solliciter</span>}
         {a.reviewNote && (

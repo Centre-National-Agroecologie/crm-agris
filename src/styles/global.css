@@ -12,6 +12,10 @@
   --text: var(--cna-ink);
   --muted: #5d6f6c;
   --border: #d8e0dc;
+  /* Repère de la marque HubSpot (bloc HubSpot de la fiche personne) */
+  --hubspot: #ff7a59;
+  /* Fond d'une valeur à revoir (jaune CNA très clair) */
+  --attention-light: color-mix(in srgb, var(--cna-yellow) 14%, white);
   --bg: #f9f9fb;
   --danger: #a3271f;
   --font-title: "Calistoga", Georgia, serif;
@@ -204,6 +208,46 @@ header.top nav a { white-space: nowrap; }
 .toggle input:focus-visible + .toggle-track { outline: 2px solid var(--green); outline-offset: 2px; }
 .toggle-text { display: grid; }
 .toggle-label { font-weight: 600; }
+.history-details { margin: 0.2rem 0 0; padding-left: 1.1rem; font-size: 0.85rem; color: var(--muted); white-space: pre-line; overflow-wrap: anywhere; }
+.history-details li { margin-bottom: 0.1rem; }
+.history-details .before { text-decoration: line-through; text-decoration-color: var(--muted); }
+.history-details .after { color: var(--text); }
+.history-details .change-block { margin: 0.15rem 0 0.3rem; padding: 0.3rem 0.5rem; border-left: 3px solid var(--border); }
+.history-details .change-block.before { text-decoration: none; opacity: 0.75; }
+.history-details .change-block small { display: block; font-weight: 600; text-transform: uppercase; font-size: 0.7rem; }
+.project-rows { list-style: none; margin: 0 0 0.4rem; padding: 0; display: flex; flex-direction: column; gap: 0.3rem; }
+.project-rows li { display: flex; align-items: baseline; gap: 0.6rem; flex-wrap: wrap; }
+.project-rows li .editable { flex: 1; min-width: 12rem; }
+/* HubSpot, dans le bloc Coordonnées de la fiche personne */
+button.small { padding: 0.15rem 0.6rem; font-size: 0.8rem; }
+.hubspot-box { margin: 0.2rem 0 0.6rem; padding: 0.6rem 0.8rem; border: 1px solid var(--border); border-radius: 8px; background: color-mix(in srgb, var(--green-light) 35%, white); font-size: 0.9rem; }
+.hubspot { margin-bottom: 0.9rem; }
+.hubspot-box.is-linked { border-color: var(--green); }
+.hubspot-choice { margin: 0.2rem 0 0.4rem; font-size: 0.85rem; color: var(--muted); }
+button.link-button.hubspot-others-toggle { padding-left: 0; margin-bottom: 0.4rem; }
+.hubspot-title { display: flex; align-items: baseline; flex-wrap: wrap; gap: 0.5rem; }
+.hubspot-brand { font-weight: 700; font-size: 0.75rem; text-transform: uppercase; letter-spacing: 0.04em; color: var(--hubspot); }
+.hubspot-meta { flex-basis: 100%; font-size: 0.82rem; }
+.pill.hubspot-linked { background: var(--green-light); color: var(--green); }
+.pill.hubspot-candidate { background: var(--cna-sage); color: var(--cna-ink); }
+.hubspot-compare { width: 100%; border-collapse: collapse; margin-top: 0.5rem; table-layout: fixed; }
+.hubspot-compare th, .hubspot-compare td { text-align: left; padding: 0.3rem 0.4rem; vertical-align: top; overflow-wrap: anywhere; }
+.hubspot-compare thead th { font-size: 0.72rem; font-weight: 600; text-transform: uppercase; letter-spacing: 0.03em; color: var(--muted); border-bottom: 1px solid var(--border); }
+.hubspot-compare thead th:first-child, .hubspot-compare tbody th { width: 6.5rem; }
+.hubspot-compare tbody th { font-weight: 600; color: var(--muted); font-size: 0.82rem; }
+.hubspot-compare tbody tr + tr { border-top: 1px dashed var(--border); }
+.hubspot-compare .status-different td, .hubspot-compare .status-hubspot_only td:last-child, .hubspot-compare .status-crm_only td:nth-child(2) { background: var(--attention-light); }
+.hubspot-same { color: var(--green); }
+button.link-button { background: none; border: none; padding: 0 0 0 0.5rem; color: var(--green); font-size: 0.82rem; font-weight: 600; cursor: pointer; text-decoration: underline; text-underline-offset: 2px; }
+button.link-button:disabled { opacity: 0.5; cursor: default; }
+.hubspot-actions { display: flex; align-items: center; gap: 0.6rem; margin-top: 0.5rem; }
+.hubspot-actions:empty { display: none; }
+/* Lignes de l'adresse séparées des coordonnées */
+.hubspot-compare tr.hubspot-address-start > * { border-top: 2px solid var(--border); padding-top: 0.35rem; }
+button.link-button.hubspot-create { padding-left: 0; margin-bottom: 0.4rem; }
+.hubspot-actions button.link-button { padding-left: 0; }
+.hubspot-notice { margin: 0.5rem 0 0; padding: 0.35rem 0.6rem; border-radius: 6px; background: var(--attention-light); color: var(--cna-ink); font-size: 0.85rem; }
+.contact-procedure { display: flex; flex-direction: column; gap: 0.3rem; margin-bottom: 0.8rem; }
 .toggle-hint { font-size: 0.8rem; color: var(--muted); }
 .toggle-reason { margin: -0.2rem 0 0.6rem 3rem; }
 /* Valeur éditable présentée comme un champ (bordure, crayon au survol) */

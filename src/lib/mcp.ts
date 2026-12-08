@@ -15,7 +15,7 @@ import { createFarm, farmCreateSchema, farmUpdateSchema, getFarm, searchFarms, s
 import { geocode } from "./geocode";
 import { normalizeCountry } from "./countries";
 import { recordEvent } from "./history";
-import { historyKinds, historySubjectTypes } from "@/db/schema";
+import { historySubjectTypes, interactionKinds, linkKinds } from "@/db/schema";
 import { createPerson, getPerson, linkPersonToFarm, personCreateSchema, personUpdateSchema, searchPersons, unlinkPersonFromFarm, updatePerson } from "./persons";
 import { searchPersons as searchPeople } from "./person-search";
 import { createStructure, getStructure, searchStructures, structureCreateSchema, structureUpdateSchema, updateStructure } from "./structures";
@@ -30,7 +30,8 @@ import { deleteFarm, deletePerson } from "./delete";
 const INSTRUCTIONS = `CRM des agriculteurs, conseillers et structures du Centre National d'Agroécologie.
 
 Modèle : une FERME (exploitation) a des CONTACTS (agriculteurs) et des CONSEILLERS en lien. Agriculteurs et conseillers
-sont des PERSONNES (même table ; un conseiller peut être agriculteur). Les ateliers (OTEX), cultures, leviers,
+sont des PERSONNES (même table ; un conseiller peut être agriculteur). Dans l'interface, les conseillers
+sont appelés « personnes relais » (isAdvisor, search_advisors). Les ateliers (OTEX), cultures, leviers,
 élevages, sols et labels sont des TAGS par catégorie. Le parc matériel n'est PAS un tag : c'est un texte libre (equipment). Toute écriture est tracée dans l'historique avec l'utilisateur.
 
 Règles :
@@ -64,6 +65,9 @@ Règles :
 - Pour importer plusieurs fermes (fichier, liste), utiliser import_farms : d'abord en dryRun (défaut) pour présenter
   le plan et les doublons possibles à l'utilisateur, puis avec dryRun: false après validation.
 - Une ferme ou personne au statut do_not_contact ne doit pas être proposée pour une sollicitation.
+- Procédure de contact (contactProcedure, ferme et personne) : comment la joindre (intermédiaire, horaires, canal
+  préféré). La rappeler quand on propose de contacter une fiche ; la compléter (update_farm, update_person) quand
+  l'utilisateur en donne une.
 - Suppression (delete_farm, delete_person) : définitive, UNIQUEMENT sur demande explicite de l'utilisateur pour cette
   fiche précise, après lui avoir rappelé ce qui sera effacé. Un doublon se traite par merge_farms (rien n'est perdu) ;
   une ferme qui n'existe plus ou une personne à ne plus solliciter, par le statut do_not_contact.`;
@@ -99,7 +103,7 @@ export function buildMcpServer(user: User) {
     "search_farms",
     {
       description:
-        "Recherche multicritère de fermes (texte libre, accents ignorés, sur nom de ferme, commune, description, parc matériel (ex. « Condor » ou « semoir Amazone »), particularités, historique des interactions et nom/email des agriculteurs ; filtres par tags et départements). Renvoie une page de résultats ; match donne l'extrait du parc matériel, des particularités ou de l'historique quand c'est là que le texte a été trouvé.",
+        "Recherche multicritère de fermes (texte libre, accents ignorés, sur nom de ferme, commune, description, parc matériel (ex. « Condor » ou « semoir Amazone »), particularités, historique des interactions et nom/email des agriculteurs ; filtres par tags, départements, projets et liens). Renvoie une page de résultats avec les projets de chaque ferme (et ses liens avec withLinks) ; match donne l'extrait du parc matériel, des particularités ou de l'historique quand c'est là que le texte a été trouvé.",
       inputSchema: {
         q: z.string().optional(),
         tagIds: z.array(z.number().int()).optional().describe("La ferme doit avoir tous ces tags (voir list_tags)"),
@@ -109,6 +113,10 @@ export function buildMcpServer(user: User) {
         missing: z.array(z.enum(["address", "gps", "phone", "email", "contact", "description"])).optional().describe("Fermes auxquelles il manque ces infos"),
         missingAny: z.boolean().optional().describe("Avec missing : il manque au moins une des infos (par défaut : toutes)"),
         toReview: z.boolean().optional().describe("Uniquement les fiches marquées à vérifier (reviewNote)"),
+        projectIds: z.array(z.number().int()).optional().describe("Fermes rattachées à l'un de ces projets (voir list_projects)"),
+        linkKinds: z.array(z.enum(linkKinds)).optional().describe('Fermes ayant au moins un lien de ce type, ex. ["triple_performance"]'),
+        linkUrl: z.string().optional().describe("Fermes ayant un lien dont l'URL contient ce texte (ex. un titre de page Triple Performance)"),
+        withLinks: z.boolean().optional().describe("Renvoyer aussi les liens de chaque ferme (id, url, kind, title)"),
         includeInactive: z.boolean().optional(),
         offset: z.number().int().optional(),
         limit: z.number().int().max(200).optional(),
@@ -162,7 +170,7 @@ export function buildMcpServer(user: User) {
     "update_farm",
     {
       description:
-        "Met à jour les champs d'une ferme ; ajoute ou retire des tags, liens, projets et structures. Une chaîne vide efface un champ (reviewNote vide = fiche vérifiée). Les champs texte (equipment, particularities…) sont remplacés en entier : pour compléter le parc matériel, reprendre le texte actuel (get_farm) et y ajouter les lignes. La modification est tracée dans l'historique (note facultative).",
+        "Met à jour les champs d'une ferme ; ajoute ou retire des tags, liens, projets et structures. Une chaîne vide efface un champ (reviewNote vide = fiche vérifiée). Les champs texte (equipment, particularities…) sont remplacés en entier : pour compléter le parc matériel, reprendre le texte actuel (get_farm) et y ajouter les lignes. projectNotes : commentaire sur la participation de la ferme à l'un de ses projets. La modification est tracée dans l'historique (note facultative).",
       inputSchema: { id: z.number().int(), note: z.string().optional(), ...farmUpdateSchema.shape },
     },
     async ({ id, note, ...fields }) => json(await updateFarm(id, fields, { ...ctx, note })),
@@ -171,10 +179,10 @@ export function buildMcpServer(user: User) {
   server.registerTool(
     "add_history_event",
     {
-      description: "Ajoute une interaction (note, appel, email, rencontre, visite) dans l'historique d'une ou plusieurs fiches.",
+      description: "Ajoute une interaction (note, appel, email, rencontre, visite) dans l'historique d'interaction d'une ou plusieurs fiches. Les modifications d'une fiche sont tracées d'elles-mêmes (historique de modification) : passer le commentaire dans le paramètre note de update_farm / update_person.",
       inputSchema: {
         subjects: z.array(z.object({ type: z.enum(historySubjectTypes), id: z.number().int() })).min(1),
-        kind: z.enum(historyKinds).default("note"),
+        kind: z.enum(interactionKinds).default("note"),
         text: z.string(),
         occurredAt: z.iso.datetime().optional().describe("Date ISO de l'interaction, par défaut maintenant"),
       },
@@ -219,7 +227,7 @@ export function buildMcpServer(user: User) {
 
   server.registerTool(
     "update_person",
-    { description: "Met à jour une personne (coordonnées, statut do_not_contact, accord HubSpot, liens…). Liens : addLinks [{url}] suffit (titre, illustration et type sont lus sur la page), ex. sa page Triple Performance « Utilisateur:Prénom_Nom ». Tracé dans l'historique.", inputSchema: { id: z.number().int(), note: z.string().optional(), ...personUpdateSchema.shape } },
+    { description: "Met à jour une personne (coordonnées, statut do_not_contact, liens…). Liens : addLinks [{url}] suffit (titre, illustration et type sont lus sur la page), ex. sa page Triple Performance « Utilisateur:Prénom_Nom ». Tracé dans l'historique.", inputSchema: { id: z.number().int(), note: z.string().optional(), ...personUpdateSchema.shape } },
     async ({ id, note, ...fields }) => json(await updatePerson(id, fields, { ...ctx, note })),
   );
 

@@ -22,7 +22,7 @@ export function toHits(r: Results): Hit[] {
       group: "Personnes",
       href: `/personnes/${p.id}`,
       label: fullName(p),
-      detail: [p.isAdvisor ? "conseiller" : "", p.email, p.farms.slice(0, 2).join(", "), p.status !== "active" ? "ne plus solliciter" : ""].filter(Boolean).join(" · "),
+      detail: [p.isAdvisor ? "personne relais" : "", p.email, p.farms.slice(0, 2).join(", "), p.status !== "active" ? "ne plus solliciter" : ""].filter(Boolean).join(" · "),
     })),
     ...r.structures.map((s) => ({ group: "Structures", href: `/structures/${s.id}`, label: s.name, detail: [s.city, `${s.personCount} pers. · ${s.farmCount} fermes`].filter(Boolean).join(" · ") })),
     ...r.projects.map((p) => ({ group: "Projets", href: `/projets/${p.id}`, label: p.name, detail: `${p.farmCount} fermes · ${p.personCount} pers.` })),

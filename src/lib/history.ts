@@ -4,7 +4,8 @@
  */
 import { and, desc, eq, inArray } from "drizzle-orm";
 import { db, type Executor } from "@/db";
-import { historyEvents, historySubjects, users, type HistorySubjectType, historyKinds } from "@/db/schema";
+import { farms, historyEvents, historySubjects, persons, projects, structures, tags, users, type HistorySubjectType, historyKinds } from "@/db/schema";
+import { describeEventData, referencedIds, type Names } from "./history-format";
 
 export type Subject = { type: HistorySubjectType; id: number };
 type Kind = (typeof historyKinds)[number];
@@ -44,6 +45,7 @@ export function diff<T extends Record<string, unknown>>(before: T, after: Partia
   return changes;
 }
 
+/** Événements d'une fiche, du plus récent au plus ancien, avec le détail lisible des modifications (`details`) */
 export async function listEvents(subject: Subject, limit = 100) {
   const ids = db
     .select({ id: historySubjects.eventId })
@@ -63,7 +65,29 @@ export async function listEvents(subject: Subject, limit = 100) {
     .leftJoin(users, eq(users.id, historyEvents.authorId))
     .where(inArray(historyEvents.id, ids))
     .orderBy(desc(historyEvents.occurredAt), desc(historyEvents.id))
-    .limit(limit);
+    .limit(limit)
+    .then(withDetails);
+}
+
+/** Ajoute à chaque événement ses lignes de détail, après avoir résolu en une requête par table les noms cités */
+async function withDetails<T extends { data: unknown }>(events: T[]) {
+  const wanted = { tag: new Set<number>(), project: new Set<number>(), structure: new Set<number>(), farm: new Set<number>(), person: new Set<number>() };
+  for (const e of events) for (const [kind, list] of Object.entries(referencedIds(e.data))) for (const id of list) wanted[kind as keyof Names].add(id);
+  const fetch = async (set: Set<number>, query: (ids: number[]) => Promise<{ id: number; name: string }[]>) =>
+    new Map(set.size ? (await query([...set])).map((r) => [r.id, r.name] as const) : []);
+  const names: Names = {
+    tag: await fetch(wanted.tag, (ids) => db.select({ id: tags.id, name: tags.name }).from(tags).where(inArray(tags.id, ids))),
+    project: await fetch(wanted.project, (ids) => db.select({ id: projects.id, name: projects.name }).from(projects).where(inArray(projects.id, ids))),
+    structure: await fetch(wanted.structure, (ids) => db.select({ id: structures.id, name: structures.name }).from(structures).where(inArray(structures.id, ids))),
+    farm: await fetch(wanted.farm, (ids) => db.select({ id: farms.id, name: farms.name }).from(farms).where(inArray(farms.id, ids))),
+    person: await fetch(wanted.person, async (ids) =>
+      (await db.select({ id: persons.id, firstName: persons.firstName, lastName: persons.lastName }).from(persons).where(inArray(persons.id, ids))).map((p) => ({
+        id: p.id,
+        name: [p.firstName, p.lastName].filter(Boolean).join(" "),
+      })),
+    ),
+  };
+  return events.map((e) => ({ ...e, details: describeEventData(e.data, names) }));
 }
 
 /**

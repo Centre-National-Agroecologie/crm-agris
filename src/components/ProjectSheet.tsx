@@ -91,7 +91,7 @@ export default function ProjectSheet({ initial }: { initial: Project }) {
               {project.persons.map(({ person: p, note }) => (
                 <li key={p.id}>
                   <a href={`/personnes/${p.id}`}>{fullName(p)}</a>
-                  {p.isAdvisor && <span className="muted"> · conseiller</span>}
+                  {p.isAdvisor && <span className="muted"> · personne relais</span>}
                   {note && <span className="muted"> · {note}</span>}
                   {p.status !== "active" && <span className="badge-danger"> · ne plus solliciter</span>}{" "}
                   <button type="button" className="chip-remove" title="Retirer du projet" onClick={() => patch({ removePersonIds: [p.id] })}>
